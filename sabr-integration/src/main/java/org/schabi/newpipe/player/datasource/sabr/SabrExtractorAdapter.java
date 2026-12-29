@@ -4,12 +4,21 @@
 
 package org.schabi.newpipe.player.datasource.sabr;
 
+import androidx.annotation.Nullable;
+
+import com.google.android.exoplayer2.source.MediaSource;
+
 import org.schabi.newpipe.extractor.services.youtube.stream.Itag;
 import org.schabi.newpipe.extractor.services.youtube.stream.SabrData;
 import org.schabi.newpipe.extractor.services.youtube.stream.YoutubeBaseDemuxedStream;
 import org.schabi.newpipe.extractor.services.youtube.stream.YoutubeSabrStream;
+import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.deliverysource.uri.HttpDeliverySource;
 import org.schabi.newpipe.extractor.stream.deliverysource.uri.UriObject;
+import org.schabi.newpipe.extractor.stream.interfaces.base.BaseAudioStream;
+import org.schabi.newpipe.extractor.stream.interfaces.base.BaseVideoStream;
+import org.schabi.newpipe.extractor.stream.mediaformat.AudioMediaFormat;
+import org.schabi.newpipe.extractor.stream.mediaformat.VideoMediaFormat;
 
 import java.io.IOException;
 import java.util.List;
@@ -20,6 +29,42 @@ import okio.ByteString;
 /** Typed integration boundary for the refactored stream API. */
 public final class SabrExtractorAdapter {
     private SabrExtractorAdapter() {
+    }
+
+    /** Select audio only or pair it with the requested video from the same manifest. */
+    public static MediaSource mediaSource(final StreamInfo info, final YoutubeSabrStream stream,
+                                          final BaseAudioStream audio,
+                                          @Nullable final BaseVideoStream video)
+            throws IOException {
+        if (info.getStreams().stream().noneMatch(candidate -> candidate == stream)
+                || audio.getMediaFormat() != AudioMediaFormat.M4A
+                || !(audio instanceof YoutubeBaseDemuxedStream sound)) {
+            throw new IOException("Expected an extracted SABR manifest with MP4 audio");
+        }
+        final SabrDataSource audioSource = openTrack(info.getId(), stream, sound);
+        long duration = durationMs(sound, info);
+        SabrDataSource videoSource = null;
+        if (video != null) {
+            if (video.getMediaFormat() != VideoMediaFormat.MP4
+                    || !(video instanceof YoutubeBaseDemuxedStream picture)) {
+                throw new IOException("Expected MP4 video");
+            }
+            videoSource = openTrack(info.getId(), stream, picture);
+            duration = Math.min(duration, durationMs(picture, info));
+        }
+        return SabrMediaSource.create(duration, audioSource, videoSource);
+    }
+
+    private static long durationMs(final YoutubeBaseDemuxedStream track, final StreamInfo info)
+            throws IOException {
+        final Long duration = track.getItag().approximateDuration;
+        if (duration != null && duration > 0 && duration <= Long.MAX_VALUE / 1000) {
+            return duration;
+        }
+        if (info.getDuration() <= 0 || info.getDuration() > Long.MAX_VALUE / 1000000) {
+            throw new IOException("Missing SABR duration");
+        }
+        return info.getDuration() * 1000;
     }
 
     public static SabrDataSource openTrack(final String videoId, final YoutubeSabrStream stream,

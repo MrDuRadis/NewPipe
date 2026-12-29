@@ -15,6 +15,7 @@ import com.google.android.exoplayer2.upstream.DataSpec;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -28,8 +29,8 @@ import okhttp3.Response;
 import okio.BufferedSink;
 
 /**
- * Sequential WEB delivery for a single on-demand track, starting at segment one.
- * Keep this source out of progressive playback and persistent caches.
+ * WEB delivery for one on-demand track. Only the player adapter opens at a time offset.
+ * Do not wrap this source in a byte-range cache.
  */
 public final class SabrDataSource extends BaseDataSource {
     public static final String TRACK_URI = "sabr://track";
@@ -46,6 +47,7 @@ public final class SabrDataSource extends BaseDataSource {
     private final HttpUrl endpoint;
     private final byte[] config;
     private final byte[] token;
+    private final long durationMs;
     private SabrSession session;
     private long requestNumber;
     private volatile CountDownLatch cancelled;
@@ -63,6 +65,7 @@ public final class SabrDataSource extends BaseDataSource {
                    final byte[] config, final byte[] token,
                    final Call.Factory calls) throws IOException {
         super(true);
+        this.durationMs = 0;
         this.calls = calls;
         this.track = track;
         final HttpUrl url = HttpUrl.parse(endpoint);
@@ -76,6 +79,45 @@ public final class SabrDataSource extends BaseDataSource {
         this.endpoint = url;
         this.config = config.clone();
         this.token = token.clone();
+    }
+
+    private SabrDataSource(final SabrDataSource template, final long durationMs) {
+        super(true);
+        this.durationMs = durationMs;
+        calls = template.calls;
+        track = template.track;
+        endpoint = template.endpoint;
+        config = template.config;
+        token = template.token;
+    }
+
+    SabrDataSource forPlayback(final long lengthMs) {
+        if (lengthMs < 1 || lengthMs > Long.MAX_VALUE / 1000) {
+            throw new IllegalArgumentException("Expected a finite SABR duration");
+        }
+        return new SabrDataSource(this, lengthMs);
+    }
+
+    boolean isAudio() {
+        return track.audio;
+    }
+
+    boolean pairsWith(final SabrDataSource video) {
+        return track.audio && !video.track.audio && track.videoId.equals(video.track.videoId)
+                && track.clientId == video.track.clientId
+                && track.clientVersion.equals(video.track.clientVersion)
+                && endpoint.equals(video.endpoint) && Arrays.equals(config, video.config)
+                && Arrays.equals(token, video.token);
+    }
+
+    private boolean accepts(final DataSpec spec) {
+        if (durationMs == 0) {
+            return spec.position == 0 && spec.httpRequestHeaders.isEmpty();
+        }
+        // ProgressiveMediaPeriod adds this optional ICY header. Never forward it.
+        return spec.position < durationMs && (spec.httpRequestHeaders.isEmpty()
+                || (spec.httpRequestHeaders.size() == 1
+                && "1".equals(spec.httpRequestHeaders.get("Icy-MetaData"))));
     }
 
     private void exchange() throws IOException {
@@ -153,14 +195,14 @@ public final class SabrDataSource extends BaseDataSource {
 
     @Override
     public long open(@NonNull final DataSpec spec) throws IOException {
-        if (session != null || !TRACK_URI.equals(spec.uri.toString()) || spec.position != 0
+        if (session != null || !TRACK_URI.equals(spec.uri.toString())
                 || spec.length != C.LENGTH_UNSET || spec.httpBody != null
                 || spec.httpMethod != DataSpec.HTTP_METHOD_GET
-                || !spec.httpRequestHeaders.isEmpty()) {
+                || !accepts(spec)) {
             throw new IOException("Expected an unbounded SABR track request");
         }
         cancelled = new CountDownLatch(1);
-        session = new SabrSession(track);
+        session = new SabrSession(track, spec.position);
         requestNumber = 0;
         transferInitializing(spec);
         try {

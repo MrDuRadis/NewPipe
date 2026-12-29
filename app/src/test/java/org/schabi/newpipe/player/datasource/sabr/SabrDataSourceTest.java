@@ -310,4 +310,69 @@ public final class SabrDataSourceTest {
         assertNull(source.getUri());
         assertEquals(1, script.requests.size());
     }
+
+    @Test
+    public void seekRequestsTimeAndReportsOnlyTheNewBufferedRange() throws IOException {
+        final Script script = new Script(join(initial(4), segment(3, 20, 33)),
+                segment(4, 30, 34), join(initial(1), segment(1, 0, 17)));
+        final SabrDataSource source = source(script).forPlayback(40);
+        final SabrMediaSource.TimelineIndex index = new SabrMediaSource.TimelineIndex(40);
+        final long position = index.getSeekPoints(25700).first.position;
+        assertEquals(25, position);
+        assertEquals(39, index.getSeekPoints(40000).first.position);
+        source.open(spec().buildUpon().setPosition(position).setHttpRequestHeaders(
+                java.util.Collections.singletonMap("Icy-MetaData", "1")).build());
+        assertArrayEquals(bytes(11, 33, 34), drain(source));
+        assertNull(script.requests.get(0).header("Icy-MetaData"));
+        assertNull(script.requests.get(0).header("Range"));
+        final byte[] first = SabrWire.initialRequest(AUDIO, bytes(5), bytes(6));
+        first[4] = 25;
+        assertArrayEquals(first, script.body(0));
+        assertArrayEquals(bytes(
+                10, 6, 224, 1, 30, 192, 2, 1,
+                18, 2, 8, 42,
+                26, 21, 10, 2, 8, 42, 16, 20, 24, 10, 32, 3, 40, 3,
+                50, 7, 8, 20, 16, 10, 24, 232, 7,
+                42, 1, 5, 130, 1, 2, 8, 42,
+                154, 1, 12, 10, 7, 128, 1, 1, 138, 1, 1, 'x', 18, 1, 6),
+                script.body(1));
+        source.close();
+        source.open(spec());
+        assertArrayEquals(bytes(11, 17), drain(source));
+        assertArrayEquals(SabrWire.initialRequest(AUDIO, bytes(5), bytes(6)), script.body(2));
+        source.close();
+    }
+
+    @Test
+    public void rejectsSegmentsThatMissTheSeekTarget() throws IOException {
+        for (final int start : new int[]{10, 30}) {
+            final SabrDataSource source = source(new Script(
+                    join(initial(4), segment(3, start, 33)))).forPlayback(40);
+            source.open(spec().subrange(25));
+            assertThrows(IOException.class, () -> drain(source));
+            assertNull(source.getUri());
+        }
+    }
+
+    @Test
+    public void rejectsOutOfBoundsAndCallerHeadersInPlaybackMode() throws IOException {
+        final SabrDataSource source = source(new Script()).forPlayback(40);
+        assertThrows(IOException.class, () -> source.open(spec().subrange(40)));
+        assertThrows(IOException.class, () -> source.open(spec().buildUpon()
+                .setHttpRequestHeaders(java.util.Collections.singletonMap("Range", "bytes=0-"))
+                .build()));
+        assertThrows(IllegalArgumentException.class, () -> source.forPlayback(0));
+    }
+
+    @Test
+    public void preventsCrossSessionPairing() throws IOException {
+        final SabrDataSource sound = source(new Script());
+        final SabrTrack video = new SabrTrack("v", 43, 0, "", false, 1, "x");
+        final SabrDataSource other = new SabrDataSource(ENDPOINT, video, bytes(5), bytes(7));
+        assertThrows(IllegalArgumentException.class,
+                () -> SabrMediaSource.create(100, sound, other));
+        assertThrows(IllegalArgumentException.class,
+                () -> SabrMediaSource.create(100, sound, sound));
+        assertTrue(sound.pairsWith(new SabrDataSource(ENDPOINT, video, bytes(5), bytes(6))));
+    }
 }

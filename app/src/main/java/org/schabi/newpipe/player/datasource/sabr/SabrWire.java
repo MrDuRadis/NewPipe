@@ -236,13 +236,13 @@ final class SabrWire {
             if (session.lastSegment() > 0) {
                 out.writeByteArray(3, encode(range -> {
                     range.writeByteArray(1, format);
-                    range.writeInt64(2, 0);
-                    range.writeInt64(3, session.endMs());
-                    range.writeInt32(4, 1);
+                    range.writeInt64(2, session.startMs());
+                    range.writeInt64(3, session.endMs() - session.startMs());
+                    range.writeInt32(4, session.firstSegment());
                     range.writeInt32(5, session.lastSegment());
                     range.writeByteArray(6, encode(time -> {
-                        time.writeInt64(1, 0);
-                        time.writeInt64(2, session.endMs());
+                        time.writeInt64(1, session.startMs());
+                        time.writeInt64(2, session.endMs() - session.startMs());
                         time.writeInt32(3, 1000);
                     }));
                 }));
