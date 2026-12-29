@@ -8,7 +8,7 @@ name for serialized download metadata. Its license and author credits are retain
 
 Check out the Android fork and the extractor fork in sibling directories named
 `NewPipe` and `NewPipeExtractor`. Use extractor revision
-`bc2a9751711b0839a809b8905b0a1c3454731e1b`. With JDK 21, the JDK 17 toolchain and
+`edc7ec11f2f28cb0995f5a1ea99df39f9a1132e3`. With JDK 21, the JDK 17 toolchain and
 Android SDK 37 available, run these commands from `NewPipe`.
 
 ```sh
@@ -83,3 +83,22 @@ localized messages retain the general status. No server text is copied.
 `selected=direct` means the subsequent player events describe the ordinary
 URL source. A ready state or first frame on that source says nothing about
 SABR media delivery. A short report cannot rule out a later failure.
+
+## Full WEB playback context
+
+Build 17a1 received two UNPLAYABLE results. The full WEB request now
+includes the current video watch URL and the player timestamp from the
+existing NewPipe player manager, following the full WEB client at
+[09524311](https://github.com/TeamNewPipe/NewPipeExtractor/blob/0952431121f49a97c3ad289971e12ccf44410501/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/YoutubeStreamHelper.java).
+A cold player cache can require additional downloads of public player
+metadata. If the timestamp is unavailable, NO_PLAYER_CONTEXT identifies that
+stage and ordinary streams remain usable. A denied WEB response is never
+retried. With the preference off, the optional provider returns no session
+without calling the token generator. Toggling it clears YouTube stream
+entries in the in-memory info cache. Reopen the video to resolve a new source.
+
+To compare, use the same video and connection as the previous build.
+Check both the extraction outcome and the selected source. If SABR was
+selected, check media HTTP events, first bytes, a rendered frame and
+playback beyond the previous interruption. The request change alone does
+not demonstrate that YouTube will offer the stream.

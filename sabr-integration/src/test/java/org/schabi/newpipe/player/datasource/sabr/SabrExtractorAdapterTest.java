@@ -25,6 +25,7 @@ import org.schabi.newpipe.extractor.downloader.Downloader;
 import org.schabi.newpipe.extractor.downloader.Request;
 import org.schabi.newpipe.extractor.downloader.Response;
 import org.schabi.newpipe.extractor.services.youtube.PoTokenResult;
+import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper;
 import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor;
 import org.schabi.newpipe.extractor.services.youtube.stream.YoutubeBaseDemuxedStream;
@@ -35,6 +36,7 @@ import org.schabi.newpipe.extractor.stream.StreamType;
 import org.schabi.newpipe.player.stream.StreamCatalog;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +57,7 @@ public final class SabrExtractorAdapterTest {
 
     @Before
     public void setup() {
+        YoutubeJavaScriptPlayerManager.clearAllCaches();
         YoutubeParsingHelper.resetClientVersion();
         YoutubeStreamExtractor.setPoTokenProvider(id ->
                 new PoTokenResult("fixture-visitor", "fixture-player", "-g=="));
@@ -63,12 +66,23 @@ public final class SabrExtractorAdapterTest {
             public Response execute(final Request request) {
                 final String url = request.url();
                 final String body;
-                if (url.endsWith("/sw.js_data")) {
+                if (url.endsWith("/iframe_api")) {
+                    body = "player\\/1234abcd\\/";
+                } else if (url.endsWith("/base.js")) {
+                    body = "signatureTimestamp:21003";
+                } else if (url.endsWith("/sw.js_data")) {
                     body = "[[0,0,[[[" + "0,".repeat(16) + "\"" + VERSION + "\"]]]]]";
                 } else if (url.contains("/visitor_id?") || url.contains("/next?")) {
                     body = "{\"responseContext\":{\"visitorData\":\"synthetic-visitor-data\"}}";
                 } else if (url.contains("/player?")) {
-                    body = player(!url.startsWith(YoutubeParsingHelper.YOUTUBEI_V1_GAPIS_URL));
+                    final boolean web = !url.startsWith(YoutubeParsingHelper.YOUTUBEI_V1_GAPIS_URL);
+                    if (web) {
+                        final String data = new String(request.dataToSend(),
+                                StandardCharsets.UTF_8);
+                        assertTrue(data.contains("\"signatureTimestamp\":21003"));
+                        assertTrue(data.contains("watch?v=" + VIDEO));
+                    }
+                    body = player(web);
                 } else {
                     throw new AssertionError("Unexpected extractor request");
                 }
@@ -79,6 +93,7 @@ public final class SabrExtractorAdapterTest {
 
     @After
     public void reset() {
+        YoutubeJavaScriptPlayerManager.clearAllCaches();
         YoutubeStreamExtractor.setPoTokenProvider(null);
         YoutubeParsingHelper.resetClientVersion();
         NewPipe.init(previous, NewPipe.getPreferredLocalization(),

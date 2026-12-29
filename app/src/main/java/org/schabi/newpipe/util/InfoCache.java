@@ -134,6 +134,18 @@ public final class InfoCache {
         }
     }
 
+    /** Re-resolve a service's stream entries after a playback preference changes. */
+    public void removeStreamInfo(final int serviceId) {
+        final String prefix = keyOf(serviceId, "", Type.STREAM);
+        synchronized (LRU_CACHE) {
+            for (final String key : LRU_CACHE.snapshot().keySet()) {
+                if (key.startsWith(prefix)) {
+                    LRU_CACHE.remove(key);
+                }
+            }
+        }
+    }
+
     public void clearCache() {
         if (DEBUG) {
             Log.d(TAG, "clearCache() called");

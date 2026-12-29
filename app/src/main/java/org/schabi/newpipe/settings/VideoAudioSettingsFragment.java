@@ -13,8 +13,10 @@ import androidx.preference.Preference;
 import com.google.android.material.snackbar.Snackbar;
 
 import org.schabi.newpipe.R;
+import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.resolver.SabrPlayback;
+import org.schabi.newpipe.util.InfoCache;
 import org.schabi.newpipe.util.ListHelper;
 import org.schabi.newpipe.util.PermissionHelper;
 
@@ -39,6 +41,7 @@ public class VideoAudioSettingsFragment extends BasePreferenceFragment {
 
             if (getString(R.string.web_sabr_key).equals(key)) {
                 SabrLog.reset();
+                InfoCache.getInstance().removeStreamInfo(ServiceList.YouTube.getServiceId());
             }
 
             // on M and above, if user chooses to minimise to popup player on exit
