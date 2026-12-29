@@ -11,13 +11,17 @@ import static org.schabi.newpipe.extractor.ServiceList.YouTube;
 
 import android.content.Context;
 
+import androidx.preference.PreferenceManager;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.google.android.exoplayer2.source.MediaSource;
 
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.schabi.newpipe.R;
 import org.schabi.newpipe.extractor.services.youtube.stream.Itag;
 import org.schabi.newpipe.extractor.services.youtube.stream.SabrData;
 import org.schabi.newpipe.extractor.services.youtube.stream.YoutubeBaseAudioDemuxedStream;
@@ -48,6 +52,24 @@ import java.util.Map;
 public final class SabrResolverTest {
     private static final String URL = "https://fixture.googlevideo.com/videoplayback";
     private final Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+
+    private boolean previous;
+
+    private void enable(final boolean value) {
+        PreferenceManager.getDefaultSharedPreferences(context).edit()
+                .putBoolean(context.getString(R.string.web_sabr_key), value).apply();
+    }
+
+    @Before
+    public void optIn() {
+        previous = SabrPlayback.isEnabled(context);
+        enable(true);
+    }
+
+    @After
+    public void restore() {
+        enable(previous);
+    }
 
     private static Itag itag(final int id) {
         return new Itag(id, null, null, null, null, null, null, null, 7L, 30000L);
@@ -103,6 +125,9 @@ public final class SabrResolverTest {
                         return 0;
                     }
                 });
+        enable(false);
+        assertNull(player.resolve(info));
+        enable(true);
         final var selection = tag(player.resolve(info), info);
         assertEquals("720p", selection.getMaybeQuality().get().getSelectedVideoStream()
                 .getResolution());

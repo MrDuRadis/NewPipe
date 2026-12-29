@@ -1,5 +1,6 @@
 package org.schabi.newpipe.fragments.detail;
 
+import org.schabi.newpipe.player.resolver.SabrPlayback;
 import org.schabi.newpipe.player.stream.StreamCatalog;
 import static android.text.TextUtils.isEmpty;
 import static org.schabi.newpipe.extractor.StreamingService.ServiceInfo.MediaCapability.COMMENTS;
@@ -1640,16 +1641,19 @@ public final class VideoDetailFragment
         }
 
         final StreamCatalog direct = StreamCatalog.direct(info);
+        final StreamCatalog web = SabrPlayback.isEnabled(requireContext())
+                ? StreamCatalog.web(info) : null;
+        final boolean webAudio = web != null && !web.getAudioStreams().isEmpty();
         binding.detailControlsDownload.setVisibility(
                 StreamTypeUtil.isLiveStream(info.getStreamType()) ? View.GONE : View.VISIBLE);
         binding.detailControlsBackground.setVisibility(
                 direct.getAudioStreams().isEmpty() && direct.getVideoStreams().isEmpty()
-                        && StreamCatalog.web(info).getAudioStreams().isEmpty()
+                        && !webAudio
                         ? View.GONE : View.VISIBLE);
 
         final boolean noVideoStreams =
                 direct.getVideoStreams().isEmpty() && direct.getVideoOnlyStreams().isEmpty()
-                        && StreamCatalog.web(info).getVideoOnlyStreams().isEmpty()
+                        && (!webAudio || web.getVideoOnlyStreams().isEmpty())
                         && direct.getDashMpdUrl().isEmpty() && direct.getHlsUrl().isEmpty();
         binding.detailControlsPopup.setVisibility(noVideoStreams ? View.GONE : View.VISIBLE);
         binding.detailThumbnailPlayButton.setImageResource(
