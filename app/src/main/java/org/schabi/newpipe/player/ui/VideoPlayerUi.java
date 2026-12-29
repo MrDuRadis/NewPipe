@@ -63,7 +63,7 @@ import com.google.android.exoplayer2.video.VideoSize;
 import org.schabi.newpipe.App;
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.databinding.PlayerBinding;
-import org.schabi.newpipe.extractor.MediaFormat;
+import org.schabi.newpipe.player.resolver.SabrPlayback;
 import org.schabi.newpipe.player.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamSegment;
@@ -1156,26 +1156,13 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
         if (qualityPopupMenu == null) {
             return;
         }
-        qualityPopupMenu.getMenu().removeGroup(POPUP_MENU_ID_QUALITY);
-
-        final List<VideoStream> availableStreams = Optional.ofNullable(player.getCurrentMetadata())
-                .flatMap(MediaItemTag::getMaybeQuality)
-                .map(MediaItemTag.Quality::getSortedVideoStreams)
-                .orElse(null);
-        if (availableStreams == null) {
-            return;
-        }
-
-        for (int i = 0; i < availableStreams.size(); i++) {
-            final VideoStream videoStream = availableStreams.get(i);
-            qualityPopupMenu.getMenu().add(POPUP_MENU_ID_QUALITY, i, Menu.NONE,
-                    qualityLabel(videoStream));
-        }
+        VideoQualityMenu.populate(qualityPopupMenu.getMenu(), POPUP_MENU_ID_QUALITY,
+                player.getCurrentMetadata(), SabrPlayback.isEnabled(context));
         qualityPopupMenu.setOnMenuItemClickListener(this);
         qualityPopupMenu.setOnDismissListener(this);
 
         player.getSelectedVideoStream()
-                .ifPresent(s -> binding.qualityTextView.setText(s.getResolution()));
+                .ifPresent(s -> binding.qualityTextView.setText(qualityButton(s)));
     }
 
     private void buildAudioTrackMenu() {
@@ -1305,18 +1292,19 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
 
     protected abstract void onPlaybackSpeedClicked();
 
-    private static String qualityLabel(final VideoStream stream) {
-        final String protocol = stream.getDeliveryMethod() == DeliveryMethod.SABR ? "SABR " : "";
-        return protocol + MediaFormat.getNameById(stream.getFormatId()) + " "
-                + stream.getResolution();
+    private static String qualityButton(final VideoStream stream) {
+        return stream.getDeliveryMethod() == DeliveryMethod.SABR
+                ? "SABR " + stream.getResolution() : stream.getResolution();
     }
 
     private void onQualityClicked() {
+        // The player can replace the source without changing the video URL.
+        buildQualityMenu();
         qualityPopupMenu.show();
         isSomePopupMenuVisible = true;
 
         player.getSelectedVideoStream()
-                .map(VideoPlayerUi::qualityLabel)
+                .map(VideoQualityMenu::label)
                 .ifPresent(binding.qualityTextView::setText);
     }
 
@@ -1404,7 +1392,7 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
         }
         isSomePopupMenuVisible = false; //TODO check if this works
         player.getSelectedVideoStream()
-                .ifPresent(s -> binding.qualityTextView.setText(s.getResolution()));
+                .ifPresent(s -> binding.qualityTextView.setText(qualityButton(s)));
 
         if (player.isPlaying()) {
             hideControls(DEFAULT_CONTROLS_DURATION, 0);

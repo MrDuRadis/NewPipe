@@ -18,6 +18,7 @@ import java.util.UUID;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
 
 /**
  * Metadata container and accessor used by player internals.
@@ -107,16 +108,25 @@ public interface MediaItemTag {
         @NonNull
         private final List<VideoStream> sortedVideoStreams;
         private final int selectedVideoStreamIndex;
+        @StringRes private final int sabrFallback;
 
         private Quality(@NonNull final List<VideoStream> sortedVideoStreams,
-                        final int selectedVideoStreamIndex) {
+                        final int selectedVideoStreamIndex,
+                        @StringRes final int sabrFallback) {
             this.sortedVideoStreams = sortedVideoStreams;
             this.selectedVideoStreamIndex = selectedVideoStreamIndex;
+            this.sabrFallback = sabrFallback;
         }
 
         static Quality of(@NonNull final List<VideoStream> sortedVideoStreams,
-                          final int selectedVideoStreamIndex) {
-            return new Quality(sortedVideoStreams, selectedVideoStreamIndex);
+                          final int selectedVideoStreamIndex,
+                          @StringRes final int sabrFallback) {
+            return new Quality(sortedVideoStreams, selectedVideoStreamIndex, sabrFallback);
+        }
+
+        @StringRes
+        public int getSabrFallback() {
+            return sabrFallback;
         }
 
         @NonNull

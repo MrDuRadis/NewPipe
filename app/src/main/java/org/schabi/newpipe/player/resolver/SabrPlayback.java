@@ -4,14 +4,18 @@ package org.schabi.newpipe.player.resolver;
 import android.content.Context;
 
 import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
 import androidx.preference.PreferenceManager;
 
 import com.google.android.exoplayer2.source.MediaSource;
 
 import org.schabi.newpipe.R;
+import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
+import org.schabi.newpipe.extractor.stream.StreamType;
 import org.schabi.newpipe.extractor.stream.interfaces.base.BaseAudioStream;
 import org.schabi.newpipe.extractor.stream.interfaces.base.BaseVideoStream;
+import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
 import org.schabi.newpipe.player.datasource.sabr.SabrExtractorAdapter;
 import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
 import org.schabi.newpipe.player.stream.StreamCatalog;
@@ -29,48 +33,69 @@ public final class SabrPlayback {
                 .getBoolean(context.getString(R.string.web_sabr_key), false);
     }
 
-    @Nullable
-    static MediaSource resolve(final Context context, final StreamInfo info,
+    // Keep the result with its item. A shared last-error field would race playlist preloading.
+    static final class Selection {
+        @Nullable final MediaSource source;
+        @StringRes final int reason;
+
+        private Selection(@Nullable final MediaSource source, @StringRes final int reason) {
+            this.source = source;
+            this.reason = reason;
+        }
+    }
+
+    static Selection resolve(final Context context, final StreamInfo info,
                                @Nullable final String language,
                                @Nullable final VideoPlaybackResolver.QualityResolver quality,
                                @Nullable final String resolution) {
-        if (!isEnabled(context)) {
-            return null;
+        if (info.getServiceId() != ServiceList.YouTube.getServiceId() || !isEnabled(context)) {
+            return new Selection(null, 0);
+        }
+        if (info.getStreamType() != StreamType.VIDEO_STREAM) {
+            return new Selection(null, R.string.sabr_not_vod);
         }
         final StreamCatalog web = StreamCatalog.web(info);
-        if (web.getManifest() == null || web.getAudioStreams().isEmpty()) {
-            return null;
+        if (web.getManifest() == null) {
+            return new Selection(null, R.string.sabr_no_session);
+        }
+        if (web.getAudioStreams().isEmpty()) {
+            return new Selection(null, R.string.sabr_no_audio);
         }
         final var audio = ListHelper.getFilteredAudioStreams(context, web.getAudioStreams());
         final int sound = ListHelper.getAudioFormatIndex(context, audio, language);
         if (sound < 0 || sound >= audio.size() || (language != null
                 && !language.equals(audio.get(sound).getAudioTrackId()))) {
-            return null;
+            return new Selection(null, R.string.sabr_language);
         }
         final var track = (BaseAudioStream) audio.get(sound).getTrack();
         try {
             if (quality == null) {
-                return SabrExtractorAdapter.mediaSource(info, web.getManifest(), track, null,
-                        StreamInfoTag.of(info, audio, sound));
+                final MediaSource source = SabrExtractorAdapter.mediaSource(info, web.getManifest(),
+                        track, null, StreamInfoTag.of(info, audio, sound));
+                return new Selection(source, 0);
             }
             final var video = ListHelper.getSortedStreamVideosList(context, List.of(),
                     ListHelper.getPlayableStreams(web.getVideoOnlyStreams(), info.getServiceId()),
                     false, true);
             if (video.isEmpty()) {
-                return null;
+                return new Selection(null, web.getVideoOnlyStreams().isEmpty()
+                        ? R.string.sabr_no_video : R.string.sabr_video_filtered);
             }
             final int picture = resolution == null ? quality.getDefaultResolutionIndex(video)
                     : quality.getOverrideResolutionIndex(video, resolution);
             if (picture < 0 || picture >= video.size() || (resolution != null
                     && !resolution.equals(video.get(picture).getResolution()))) {
-                return null;
+                return new Selection(null, R.string.sabr_resolution);
             }
-            return SabrExtractorAdapter.mediaSource(info, web.getManifest(), track,
-                    (BaseVideoStream) video.get(picture).getTrack(),
+            final MediaSource source = SabrExtractorAdapter.mediaSource(info, web.getManifest(),
+                    track, (BaseVideoStream) video.get(picture).getTrack(),
                     StreamInfoTag.of(info, video, picture, audio, sound));
+            return new Selection(source, 0);
+        } catch (final SabrDataSource.ExpiredSessionException expired) {
+            return new Selection(null, R.string.sabr_expired);
         } catch (final IOException | IllegalArgumentException invalidSelection) {
             // No media was requested. Let the caller try the independent URI streams.
-            return null;
+            return new Selection(null, R.string.sabr_invalid);
         }
     }
 }
