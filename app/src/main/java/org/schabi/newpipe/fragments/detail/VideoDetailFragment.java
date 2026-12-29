@@ -1639,14 +1639,18 @@ public final class VideoDetailFragment
             }
         }
 
+        final StreamCatalog direct = StreamCatalog.direct(info);
         binding.detailControlsDownload.setVisibility(
                 StreamTypeUtil.isLiveStream(info.getStreamType()) ? View.GONE : View.VISIBLE);
         binding.detailControlsBackground.setVisibility(
-                StreamCatalog.direct(info).getAudioStreams().isEmpty() && StreamCatalog.direct(info).getVideoStreams().isEmpty()
+                direct.getAudioStreams().isEmpty() && direct.getVideoStreams().isEmpty()
+                        && StreamCatalog.web(info).getAudioStreams().isEmpty()
                         ? View.GONE : View.VISIBLE);
 
         final boolean noVideoStreams =
-                StreamCatalog.direct(info).getVideoStreams().isEmpty() && StreamCatalog.direct(info).getVideoOnlyStreams().isEmpty();
+                direct.getVideoStreams().isEmpty() && direct.getVideoOnlyStreams().isEmpty()
+                        && StreamCatalog.web(info).getVideoOnlyStreams().isEmpty()
+                        && direct.getDashMpdUrl().isEmpty() && direct.getHlsUrl().isEmpty();
         binding.detailControlsPopup.setVisibility(noVideoStreams ? View.GONE : View.VISIBLE);
         binding.detailThumbnailPlayButton.setImageResource(
                 noVideoStreams ? R.drawable.ic_headset_shadow : R.drawable.ic_play_arrow_shadow);
@@ -2191,11 +2195,12 @@ public final class VideoDetailFragment
         builder.setNeutralButton(R.string.open_in_browser, (dialog, i) ->
                 ShareUtils.openUrlInBrowser(requireActivity(), url));
 
+        final StreamCatalog direct = StreamCatalog.direct(currentInfo);
         final List<VideoStream> videoStreamsForExternalPlayers =
                 ListHelper.getSortedStreamVideosList(
                         activity,
-                        getUrlAndNonTorrentStreams(StreamCatalog.direct(currentInfo).getVideoStreams()),
-                        getUrlAndNonTorrentStreams(StreamCatalog.direct(currentInfo).getVideoOnlyStreams()),
+                        getUrlAndNonTorrentStreams(direct.getVideoStreams()),
+                        getUrlAndNonTorrentStreams(direct.getVideoOnlyStreams()),
                         false,
                         false
                 );

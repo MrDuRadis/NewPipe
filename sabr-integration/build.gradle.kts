@@ -16,6 +16,8 @@ android {
     sourceSets {
         getByName("main") {
             java.srcDir("../app/src/main/java/org/schabi/newpipe/player/datasource/sabr")
+            java.srcDir("../app/src/main/java/org/schabi/newpipe/player/stream")
+            java.srcDir("../app/src/main/java/org/schabi/newpipe/extractor")
         }
         getByName("test") {
             java.srcDir("../app/src/test/java/org/schabi/newpipe/player/datasource/sabr")

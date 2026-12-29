@@ -62,7 +62,8 @@ public final class SabrMediaSource {
     }
 
     private static MediaSource single(final long durationMs, final SabrDataSource source,
-                                      @Nullable final SabrRenewal renewal, @Nullable final Object tag) {
+                                      @Nullable final SabrRenewal renewal,
+                                      @Nullable final Object tag) {
         final TimelineIndex index = new TimelineIndex(durationMs);
         final int type = source.isAudio() ? C.TRACK_TYPE_AUDIO : C.TRACK_TYPE_VIDEO;
         return new ProgressiveMediaSource.Factory(

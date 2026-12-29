@@ -164,8 +164,9 @@ public class DownloadDialog extends DialogFragment
     public DownloadDialog(@NonNull final Context context, @NonNull final StreamInfo info) {
         this.currentInfo = info;
 
+        final StreamCatalog direct = StreamCatalog.direct(info);
         final List<AudioStream> audioStreams =
-                getStreamsOfSpecifiedDelivery(StreamCatalog.direct(info).getAudioStreams(), PROGRESSIVE_HTTP);
+                getStreamsOfSpecifiedDelivery(direct.getAudioStreams(), PROGRESSIVE_HTTP);
         final List<List<AudioStream>> groupedAudioStreams =
                 ListHelper.getGroupedAudioStreams(context, audioStreams);
         this.wrappedAudioTracks = new AudioTracksWrapper(groupedAudioStreams, context);
@@ -175,8 +176,8 @@ public class DownloadDialog extends DialogFragment
         // TODO: Adapt this code when the downloader support other types of stream deliveries
         final List<VideoStream> videoStreams = ListHelper.getSortedStreamVideosList(
                 context,
-                getStreamsOfSpecifiedDelivery(StreamCatalog.direct(info).getVideoStreams(), PROGRESSIVE_HTTP),
-                getStreamsOfSpecifiedDelivery(StreamCatalog.direct(info).getVideoOnlyStreams(), PROGRESSIVE_HTTP),
+                getStreamsOfSpecifiedDelivery(direct.getVideoStreams(), PROGRESSIVE_HTTP),
+                getStreamsOfSpecifiedDelivery(direct.getVideoOnlyStreams(), PROGRESSIVE_HTTP),
                 false,
                 // If there are multiple languages available, prefer streams without audio
                 // to allow language selection
@@ -185,7 +186,7 @@ public class DownloadDialog extends DialogFragment
 
         this.wrappedVideoStreams = new StreamInfoWrapper<>(videoStreams, context);
         this.wrappedSubtitleStreams = new StreamInfoWrapper<>(
-                getStreamsOfSpecifiedDelivery(StreamCatalog.direct(info).getSubtitles(), PROGRESSIVE_HTTP), context);
+                getStreamsOfSpecifiedDelivery(direct.getSubtitles(), PROGRESSIVE_HTTP), context);
 
         this.selectedVideoIndex = ListHelper.getDefaultResolutionIndex(context, videoStreams);
     }

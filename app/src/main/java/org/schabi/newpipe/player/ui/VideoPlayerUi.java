@@ -1,6 +1,5 @@
 package org.schabi.newpipe.player.ui;
 
-import org.schabi.newpipe.player.stream.StreamCatalog;
 import static com.google.android.exoplayer2.Player.REPEAT_MODE_ALL;
 import static com.google.android.exoplayer2.Player.REPEAT_MODE_ONE;
 import static org.schabi.newpipe.MainActivity.DEBUG;
@@ -1123,10 +1122,8 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
 
                 case VIDEO_STREAM:
                 case POST_LIVE_STREAM:
-                    if (player.getCurrentMetadata() != null
-                            && player.getCurrentMetadata().getMaybeQuality().isEmpty()
-                            || (StreamCatalog.direct(info).getVideoStreams().isEmpty()
-                            && StreamCatalog.direct(info).getVideoOnlyStreams().isEmpty())) {
+                    if (player.getCurrentMetadata() == null
+                            || player.getCurrentMetadata().getMaybeQuality().isEmpty()) {
                         break;
                     }
 

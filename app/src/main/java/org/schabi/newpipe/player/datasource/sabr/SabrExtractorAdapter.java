@@ -35,7 +35,16 @@ public final class SabrExtractorAdapter {
     private SabrExtractorAdapter() {
     }
 
-    /** Select audio only or pair it with the requested video from the same manifest. */
+    /**
+     * Select audio only or pair it with the requested video from the same manifest.
+     * @param info original extraction
+     * @param stream WEB manifest belonging to this extraction
+     * @param audio selected M4A track
+     * @param video selected AVC track, or null for background playback
+     * @param tag metadata used by the playback queue
+     * @return a source for the selected tracks
+     * @throws IOException if the session or selection is invalid
+     */
     public static MediaSource mediaSource(final StreamInfo info, final YoutubeSabrStream stream,
                                           final BaseAudioStream audio,
                                           @Nullable final BaseVideoStream video,

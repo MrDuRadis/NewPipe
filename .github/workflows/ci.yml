@@ -136,15 +136,18 @@ jobs:
               "preservesAacSamplesAcrossResponses",
               "playsBothTracksAndSeeksToTheSecondFragment",
               "renewsBothTracksOnceAtTheFragmentBoundary",
+              "resolvesWebInBothPlayersAndPreservesQueueMetadata",
+              "fallsBackBeforePlaybackWhenWebSessionIsIncomplete",
           }
           found = set()
           for report in pathlib.Path("app/build/outputs").rglob("TEST-*.xml"):
               for case in ET.parse(report).iter("testcase"):
-                  if case.get("classname", "").endswith(".SabrMp4Test"):
+                  suite = case.get("classname", "").split(".")[-1]
+                  if suite in ("SabrMp4Test", "SabrResolverTest"):
                       name = case.get("name")
                       if any(case.find(tag) is not None for tag in ("error", "failure", "skipped")):
-                          raise SystemExit(f"SabrMp4Test.{name} did not pass")
-                      print(f"SabrMp4Test.{name} PASSED")
+                          raise SystemExit(f"{suite}.{name} did not pass")
+                      print(f"{suite}.{name} PASSED")
                       found.add(name)
           if expected - found:
               raise SystemExit(f"Missing SABR test results: {sorted(expected - found)}")

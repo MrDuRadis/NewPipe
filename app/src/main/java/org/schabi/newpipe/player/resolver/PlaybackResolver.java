@@ -199,15 +199,17 @@ public interface PlaybackResolver extends Resolver<StreamInfo, MediaSource> {
         }
 
         try {
+            final StreamCatalog direct = StreamCatalog.direct(info);
             final StreamInfoTag tag = StreamInfoTag.of(info);
             // Prefer DASH over HLS because of an exoPlayer bug that causes the background player to
             // also fetch the video stream even if it is supposed to just fetch the audio stream.
-            if (!StreamCatalog.direct(info).getDashMpdUrl().isEmpty()) {
+            if (!direct.getDashMpdUrl().isEmpty()) {
                 return buildLiveMediaSource(
-                        dataSource, StreamCatalog.direct(info).getDashMpdUrl(), C.CONTENT_TYPE_DASH, tag);
+                        dataSource, direct.getDashMpdUrl(), C.CONTENT_TYPE_DASH, tag);
             }
-            if (!StreamCatalog.direct(info).getHlsUrl().isEmpty()) {
-                return buildLiveMediaSource(dataSource, StreamCatalog.direct(info).getHlsUrl(), C.CONTENT_TYPE_HLS, tag);
+            if (!direct.getHlsUrl().isEmpty()) {
+                return buildLiveMediaSource(dataSource, direct.getHlsUrl(),
+                        C.CONTENT_TYPE_HLS, tag);
             }
         } catch (final Exception e) {
             Log.w(TAG, "Error when generating live media source, falling back to standard sources",
@@ -448,8 +450,7 @@ public interface PlaybackResolver extends Resolver<StreamInfo, MediaSource> {
         final DeliveryMethod deliveryMethod = stream.getDeliveryMethod();
         switch (deliveryMethod) {
             case PROGRESSIVE_HTTP:
-                if ((stream instanceof VideoStream && ((VideoStream) stream).isVideoOnly())
-                        || stream instanceof AudioStream) {
+                if (stream.youtubeTrack() != null) {
                     try {
                         final String manifestString = YoutubeProgressiveDashManifestCreator
                                 .fromProgressiveStreamingUrl(stream.getContent(),

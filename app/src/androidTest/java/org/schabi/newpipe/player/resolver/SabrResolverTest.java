@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.schabi.newpipe.player.resolver;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+import static org.schabi.newpipe.extractor.ServiceList.YouTube;
+
+import android.content.Context;
+
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+
+import com.google.android.exoplayer2.source.MediaSource;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.schabi.newpipe.extractor.services.youtube.stream.Itag;
+import org.schabi.newpipe.extractor.services.youtube.stream.SabrData;
+import org.schabi.newpipe.extractor.services.youtube.stream.YoutubeBaseAudioDemuxedStream;
+import org.schabi.newpipe.extractor.services.youtube.stream.YoutubeBaseVideoDemuxedStream;
+import org.schabi.newpipe.extractor.services.youtube.stream.YoutubeSabrStream;
+import org.schabi.newpipe.extractor.stream.AudioTrackType;
+import org.schabi.newpipe.extractor.stream.StreamInfo;
+import org.schabi.newpipe.extractor.stream.StreamType;
+import org.schabi.newpipe.extractor.stream.StreamingProtocol;
+import org.schabi.newpipe.extractor.stream.deliverysource.uri.HttpDeliverySource;
+import org.schabi.newpipe.extractor.stream.deliverysource.uri.UriObject;
+import org.schabi.newpipe.extractor.stream.impl.UriAudioStream;
+import org.schabi.newpipe.extractor.stream.interfaces.base.BaseVideoStream;
+import org.schabi.newpipe.extractor.stream.mediaformat.AudioMediaFormat;
+import org.schabi.newpipe.extractor.stream.mediaformat.VideoMediaFormat;
+import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
+import org.schabi.newpipe.player.helper.PlayerDataSource;
+import org.schabi.newpipe.player.mediaitem.MediaItemTag;
+import org.schabi.newpipe.player.stream.StreamCatalog;
+import org.schabi.newpipe.player.stream.VideoStream;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/** Resolve sources exactly as the queue does, without preparing a network connection. */
+@RunWith(AndroidJUnit4.class)
+public final class SabrResolverTest {
+    private static final String URL = "https://fixture.googlevideo.com/videoplayback";
+    private final Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+
+    private static Itag itag(final int id) {
+        return new Itag(id, null, null, null, null, null, null, null, 7L, 30000L);
+    }
+
+    private static HttpDeliverySource endpoint(final HttpDeliverySource.HttpMethod method) {
+        return new HttpDeliverySource(new UriObject(URL, -1, null), List.of(), Map.of(),
+                method, null);
+    }
+
+    private static StreamInfo info(final String token) {
+        final StreamInfo result = new StreamInfo(YouTube.getServiceId(), URL, URL,
+                StreamType.VIDEO_STREAM, "abcdefghijk", "Fixture", 0);
+        result.setDuration(30);
+        final var audio = new YoutubeBaseAudioDemuxedStream("a", "English", Locale.ENGLISH,
+                false, AudioMediaFormat.M4A, 128000, 44100, 2, AudioTrackType.ORIGINAL,
+                false, "mp4a.40.2", itag(140), null, null);
+        final var video = new YoutubeBaseVideoDemuxedStream("v", "720p", false,
+                VideoMediaFormat.MP4, BaseVideoStream.ProjectionType.RECTANGULAR,
+                1000000, 1280, 720, 30, "avc1.4d401f", false, itag(136), null);
+        result.setStreams(List.of(new YoutubeSabrStream("web", List.of(audio), List.of(video),
+                List.of(), new SabrData("AQ==", 1, "test"), token,
+                endpoint(HttpDeliverySource.HttpMethod.POST))));
+        return result;
+    }
+
+    private static MediaItemTag tag(final MediaSource source, final StreamInfo info) {
+        assertNotNull(source);
+        final var item = source.getMediaItem();
+        assertEquals(SabrDataSource.TRACK_URI, item.localConfiguration.uri.toString());
+        final MediaItemTag tag = MediaItemTag.from(item).get();
+        assertSame(info, tag.getMaybeStreamInfo().get());
+        final var selected = tag.getMaybeAudioTrack().get().getSelectedAudioStream();
+        assertEquals(128, selected.getAverageBitrate());
+        assertEquals(Locale.ENGLISH, selected.getAudioLocale());
+        return tag;
+    }
+
+    @Test
+    public void resolvesWebInBothPlayersAndPreservesQueueMetadata() {
+        final StreamInfo info = info("Ag==");
+        final var data = new PlayerDataSource(context, null);
+        final var player = new VideoPlaybackResolver(context, data,
+                new VideoPlaybackResolver.QualityResolver() {
+                    @Override
+                    public int getDefaultResolutionIndex(final List<VideoStream> videos) {
+                        return 0;
+                    }
+
+                    @Override
+                    public int getOverrideResolutionIndex(final List<VideoStream> videos,
+                                                          final String resolution) {
+                        return 0;
+                    }
+                });
+        final var selection = tag(player.resolve(info), info);
+        assertEquals("720p", selection.getMaybeQuality().get().getSelectedVideoStream()
+                .getResolution());
+        assertFalse(tag(new AudioPlaybackResolver(context, data).resolve(info), info)
+                .getMaybeQuality().isPresent());
+        player.setPlaybackQuality("1080p");
+        assertNull(player.resolve(info));
+        assertTrue(StreamCatalog.direct(info).getAudioStreams().isEmpty());
+        assertTrue(StreamCatalog.direct(info).getVideoOnlyStreams().isEmpty());
+    }
+
+    @Test
+    public void fallsBackBeforePlaybackWhenWebSessionIsIncomplete() {
+        final StreamInfo info = info(null);
+        final var audio = new UriAudioStream("primary", null, null, false,
+                AudioMediaFormat.M4A, 96000, 44100, 2, null, false, "mp4a.40.2",
+                endpoint(HttpDeliverySource.HttpMethod.GET), StreamingProtocol.PROGRESSIVE);
+        info.setStreams(List.of(info.getStreams().get(0), audio));
+        final var player = new AudioPlaybackResolver(context, new PlayerDataSource(context, null));
+        final MediaSource source = player.resolve(info);
+        assertNotNull(source);
+        assertEquals(URL, source.getMediaItem().localConfiguration.uri.toString());
+        assertEquals(1, StreamCatalog.direct(info).getAudioStreams().size());
+    }
+}

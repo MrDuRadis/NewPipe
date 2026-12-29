@@ -30,6 +30,10 @@ import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExt
 import org.schabi.newpipe.extractor.services.youtube.stream.YoutubeBaseDemuxedStream;
 import org.schabi.newpipe.extractor.services.youtube.stream.YoutubeSabrStream;
 
+import org.schabi.newpipe.extractor.stream.StreamInfo;
+import org.schabi.newpipe.extractor.stream.StreamType;
+import org.schabi.newpipe.player.stream.StreamCatalog;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -89,11 +93,33 @@ public final class SabrExtractorAdapterTest {
                  "streamingData":{%s"adaptiveFormats":[
                     {"itag":140,"mimeType":"audio/mp4","lastModified":"7",
                      "url":"https://r1.googlevideo.com/videoplayback?itag=140"},
-                    {"itag":137,"mimeType":"video/mp4","width":1920,"height":1080,
+                    {"itag":137,"mimeType":"video/mp4; codecs=\\\"avc1.4d401f\\\"",
+                     "projectionType":"RECTANGULAR","width":1920,"height":1080,
                      "lastModified":"8"}]},
                  "playerConfig":{"mediaCommonConfig":{"mediaUstreamerRequestConfig":{
                     "videoPlaybackUstreamerConfig":"_w=="}}}}
                 """.formatted(VIDEO, extra);
+    }
+
+    @Test
+    public void offersOnlyWebTracksToTheInternalPlayer() throws Exception {
+        final String url = "https://www.youtube.com/watch?v=" + VIDEO;
+        final var extractor = YouTube.getStreamExtractor(url);
+        extractor.fetchPage();
+        final StreamInfo info = new StreamInfo(YouTube.getServiceId(), url, url,
+                StreamType.VIDEO_STREAM, VIDEO, "Fixture", 0);
+        info.setStreams(extractor.getStreams());
+        final var web = StreamCatalog.web(info);
+        assertEquals(1, web.getAudioStreams().size());
+        assertEquals(1, web.getVideoOnlyStreams().size());
+        assertEquals("1080p", web.getVideoOnlyStreams().get(0).getResolution());
+        assertTrue(web.getAudioStreams().get(0).getTrack()
+                == web.getManifest().getDemuxedAudioStreams().get(0));
+        assertTrue(!web.getVideoOnlyStreams().get(0).isUrl());
+        final var direct = StreamCatalog.direct(info);
+        assertEquals(1, direct.getAudioStreams().size());
+        assertTrue(direct.getVideoOnlyStreams().isEmpty());
+        assertTrue(direct.getAudioStreams().get(0).isUrl());
     }
 
     private static YoutubeSabrStream extract() throws Exception {

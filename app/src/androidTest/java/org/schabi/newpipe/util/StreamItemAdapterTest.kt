@@ -109,7 +109,7 @@ class StreamItemAdapterTest {
         val adapter = StreamItemAdapter<AudioStream, Stream>(
             StreamItemAdapter.StreamInfoWrapper(
                 (0 until 5).map {
-                    AudioStream("", "https://example.com/$it", MediaFormat.OPUS, 192, null, null, null, DeliveryMethod.PROGRESSIVE_HTTP, null)
+                    AudioStream("", "https://example.com/$it", MediaFormat.OPUS, 192, null, null, null)
                 },
                 context
             )
@@ -253,7 +253,7 @@ class StreamItemAdapterTest {
     private fun getAudioStreams(vararg shouldBeValid: Boolean) = getSecondaryStreamsFromList(
         shouldBeValid.map {
             if (it) {
-                AudioStream("", "https://example.com", MediaFormat.OPUS, 192, null, null, null, DeliveryMethod.PROGRESSIVE_HTTP, null)
+                AudioStream("", "https://example.com", MediaFormat.OPUS, 192, null, null, null)
             } else {
                 null
             }
@@ -264,7 +264,7 @@ class StreamItemAdapterTest {
         val list = ArrayList<AudioStream>(size)
         for (i in 1..size) {
             list.add(
-                AudioStream("", "https://example.com/$i", null, -1, null, null, null, DeliveryMethod.PROGRESSIVE_HTTP, null)
+                AudioStream("", "https://example.com/$i", null, -1, null, null, null)
             )
         }
         return list
