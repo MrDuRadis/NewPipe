@@ -51,6 +51,8 @@ public final class SabrDataSource extends BaseDataSource {
     private final long durationMs;
     private final long expirySeconds;
     private final LongSupplier nowMs;
+    @Nullable private final SabrRenewal renewal;
+    private SabrDataSource active = this;
     private SabrSession session;
     private long requestNumber;
     private volatile CountDownLatch cancelled;
@@ -76,6 +78,7 @@ public final class SabrDataSource extends BaseDataSource {
         super(true);
         this.nowMs = nowMs;
         this.durationMs = 0;
+        renewal = null;
         this.calls = calls;
         this.track = track;
         final HttpUrl url = HttpUrl.parse(endpoint);
@@ -92,9 +95,11 @@ public final class SabrDataSource extends BaseDataSource {
         this.token = token.clone();
     }
 
-    private SabrDataSource(final SabrDataSource template, final long durationMs) {
+    private SabrDataSource(final SabrDataSource template, final long durationMs,
+                           @Nullable final SabrRenewal renewal) {
         super(true);
         this.durationMs = durationMs;
+        this.renewal = renewal;
         calls = template.calls;
         track = template.track;
         endpoint = template.endpoint;
@@ -105,10 +110,14 @@ public final class SabrDataSource extends BaseDataSource {
     }
 
     SabrDataSource forPlayback(final long lengthMs) {
+        return forPlayback(lengthMs, null);
+    }
+
+    SabrDataSource forPlayback(final long lengthMs, @Nullable final SabrRenewal refresh) {
         if (lengthMs < 1 || lengthMs > Long.MAX_VALUE / 1000) {
             throw new IllegalArgumentException("Expected a finite SABR duration");
         }
-        return new SabrDataSource(this, lengthMs);
+        return new SabrDataSource(this, lengthMs, refresh);
     }
 
     boolean isAudio() {
@@ -121,6 +130,19 @@ public final class SabrDataSource extends BaseDataSource {
                 && track.clientVersion.equals(video.track.clientVersion)
                 && endpoint.equals(video.endpoint) && Arrays.equals(config, video.config)
                 && Arrays.equals(token, video.token);
+    }
+
+    boolean replaces(final SabrDataSource old) {
+        return expirySeconds > old.expirySeconds && !expired()
+                && track.lastModified > 0 && track.lastModified == old.track.lastModified
+                && track.itag == old.track.itag && track.xtags.equals(old.track.xtags)
+                && track.audio == old.track.audio && track.videoId.equals(old.track.videoId)
+                && track.clientId == old.track.clientId
+                && track.clientVersion.equals(old.track.clientVersion);
+    }
+
+    private boolean expired() {
+        return expirySeconds >= 0 && nowMs.getAsLong() / 1000L >= expirySeconds;
     }
 
     private boolean accepts(final DataSpec spec) {
@@ -158,19 +180,31 @@ public final class SabrDataSource extends BaseDataSource {
 
     private void exchange() throws IOException {
         // Recheck after each server backoff and each seek, before creating the HTTP call.
-        if (expirySeconds >= 0 && nowMs.getAsLong() / 1000L >= expirySeconds) {
-            throw new ExpiredSessionException();
+        checkCancelled();
+        if (active.expired()) {
+            if (renewal == null || active != this || track.lastModified <= 0) {
+                throw new ExpiredSessionException();
+            }
+            final SabrDataSource fresh = renewal.replacement(track.audio);
+            checkCancelled();
+            if (!fresh.replaces(this)) {
+                throw new ExpiredSessionException();
+            }
+            session.resetPolicy();
+            requestNumber = 0;
+            active = fresh;
         }
-        final HttpUrl url = endpoint.newBuilder()
+        final HttpUrl url = active.endpoint.newBuilder()
                 .setQueryParameter("rn", Long.toString(requestNumber))
                 .build();
         final Request request = new Request.Builder()
                 .url(url)
                 .header("Accept", UMP)
                 .header("Accept-Encoding", "identity")
-                .post(new SessionBody(SabrWire.request(track, config, token, session)))
+                .post(new SessionBody(SabrWire.request(track, active.config, active.token,
+                        session)))
                 .build();
-        final Call call = calls.newCall(request);
+        final Call call = active.calls.newCall(request);
         pending = call;
         checkCancelled();
         response = call.execute();

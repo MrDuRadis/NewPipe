@@ -4,6 +4,8 @@
 
 package org.schabi.newpipe.player.datasource.sabr;
 
+import static org.schabi.newpipe.extractor.ServiceList.YouTube;
+
 import androidx.annotation.Nullable;
 
 import com.google.android.exoplayer2.source.MediaSource;
@@ -15,6 +17,7 @@ import org.schabi.newpipe.extractor.services.youtube.stream.YoutubeSabrStream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.deliverysource.uri.HttpDeliverySource;
 import org.schabi.newpipe.extractor.stream.deliverysource.uri.UriObject;
+import org.schabi.newpipe.extractor.stream.interfaces.Stream;
 import org.schabi.newpipe.extractor.stream.interfaces.base.BaseAudioStream;
 import org.schabi.newpipe.extractor.stream.interfaces.base.BaseVideoStream;
 import org.schabi.newpipe.extractor.stream.mediaformat.AudioMediaFormat;
@@ -22,6 +25,7 @@ import org.schabi.newpipe.extractor.stream.mediaformat.VideoMediaFormat;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Objects;
 
 import okhttp3.Call;
 import okio.ByteString;
@@ -44,15 +48,79 @@ public final class SabrExtractorAdapter {
         final SabrDataSource audioSource = openTrack(info.getId(), stream, sound);
         long duration = durationMs(sound, info);
         SabrDataSource videoSource = null;
+        final Itag selectedVideo;
         if (video != null) {
             if (video.getMediaFormat() != VideoMediaFormat.MP4
                     || !(video instanceof YoutubeBaseDemuxedStream picture)) {
                 throw new IOException("Expected MP4 video");
             }
+            selectedVideo = picture.getItag();
             videoSource = openTrack(info.getId(), stream, picture);
             duration = Math.min(duration, durationMs(picture, info));
+        } else {
+            selectedVideo = null;
         }
-        return SabrMediaSource.create(duration, audioSource, videoSource);
+        final String videoId = info.getId();
+        final Itag selectedAudio = sound.getItag();
+        final SabrRenewal.Tracks original = new SabrRenewal.Tracks(audioSource, videoSource);
+        final SabrRenewal renewal = new SabrRenewal(original,
+                () -> refresh(videoId, selectedAudio, selectedVideo));
+        return SabrMediaSource.create(duration, audioSource, videoSource, renewal);
+    }
+
+    // Run once on a loader thread. Let the extractor use its registered WEB provider.
+    static SabrRenewal.Tracks refresh(final String videoId, final Itag audio,
+                                      @Nullable final Itag video) throws Exception {
+        if (!videoId.matches("[A-Za-z0-9_-]{11}")) {
+            throw new IOException("Invalid video identity");
+        }
+        final var extractor = YouTube.getStreamExtractor(
+                "https://www.youtube.com/watch?v=" + videoId);
+        extractor.fetchPage();
+        if (!videoId.equals(extractor.getId())) {
+            throw new IOException("Video changed during SABR renewal");
+        }
+        YoutubeSabrStream manifest = null;
+        for (final Stream candidate : extractor.getStreams()) {
+            if (candidate instanceof YoutubeSabrStream sabr
+                    && sabr.getSabrData().getClientId() == 1) {
+                if (manifest != null) {
+                    throw new IOException("Ambiguous WEB session");
+                }
+                manifest = sabr;
+            }
+        }
+        if (manifest == null) {
+            throw new IOException("No WEB session available");
+        }
+        final SabrDataSource sound = openTrack(videoId, manifest,
+                match(manifest.getDemuxedAudioStreams(), audio));
+        final SabrDataSource picture = video == null ? null : openTrack(videoId, manifest,
+                match(manifest.getDemuxedVideoStreams(), video));
+        return new SabrRenewal.Tracks(sound, picture);
+    }
+
+    private static YoutubeBaseDemuxedStream match(final List<?> candidates, final Itag selected)
+            throws IOException {
+        YoutubeBaseDemuxedStream result = null;
+        for (final Object candidate : candidates) {
+            if (!(candidate instanceof YoutubeBaseDemuxedStream track)) {
+                continue;
+            }
+            final Itag itag = track.getItag();
+            if (selected.id.equals(itag.id) && Objects.equals(selected.xtags, itag.xtags)
+                    && selected.lastModifiedTimestamp != null
+                    && selected.lastModifiedTimestamp.equals(itag.lastModifiedTimestamp)) {
+                if (result != null) {
+                    throw new IOException("Ambiguous SABR format");
+                }
+                result = track;
+            }
+        }
+        if (result == null) {
+            throw new IOException("Selected SABR format unavailable");
+        }
+        return result;
     }
 
     private static long durationMs(final YoutubeBaseDemuxedStream track, final StreamInfo info)

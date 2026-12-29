@@ -165,6 +165,12 @@ final class SabrSession {
         return startMs;
     }
 
+    void resetPolicy() {
+        // Only confirmed segment boundaries survive a credential change.
+        cookie = null;
+        delayMs = 0;
+    }
+
     boolean complete() {
         return lastSegment == finalSegment;
     }
