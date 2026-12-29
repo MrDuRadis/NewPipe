@@ -10,6 +10,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -23,12 +24,22 @@ import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.upstream.DataSpec;
 import com.google.android.exoplayer2.upstream.TransferListener;
 
+import com.google.protobuf.CodedInputStream;
+import com.google.protobuf.CodedOutputStream;
+
 import org.junit.Test;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import okhttp3.Call;
 import okhttp3.MediaType;
@@ -374,5 +385,117 @@ public final class SabrDataSourceTest {
         assertThrows(IllegalArgumentException.class,
                 () -> SabrMediaSource.create(100, sound, sound));
         assertTrue(sound.pairsWith(new SabrDataSource(ENDPOINT, video, bytes(5), bytes(6))));
+    }
+
+    @Test
+    public void stopsAtExpiryBetweenSegmentsAndAfterASeek() throws IOException {
+        final AtomicLong clock = new AtomicLong(99999);
+        final Script script = new Script(join(initial(2), segment(1, 0, 12)));
+        final SabrDataSource source = new SabrDataSource(ENDPOINT + "&expire=100",
+                AUDIO, bytes(5), bytes(6), script, clock::get).forPlayback(20);
+        source.open(spec());
+        final byte[] data = new byte[1];
+        assertEquals(1, source.read(data, 0, 1));
+        assertEquals(1, source.read(data, 0, 1));
+        assertEquals(12, data[0]);
+        clock.incrementAndGet();
+        assertThrows(SabrDataSource.ExpiredSessionException.class, () -> drain(source));
+        assertNull(source.getUri());
+        assertThrows(SabrDataSource.ExpiredSessionException.class,
+                () -> source.open(spec().subrange(15)));
+        assertNull(source.getUri());
+        assertEquals(1, script.requests.size());
+    }
+
+    @Test
+    public void refusesAmbiguousOrInvalidExpiryWithoutExposingTheValue() {
+        for (final String value : new String[]{"", "123&expire=234", "-1", "fixture",
+                "9999999999999999999"}) {
+            final IOException error = assertThrows(IOException.class,
+                    () -> new SabrDataSource(ENDPOINT + "&expire=" + value, AUDIO,
+                            bytes(5), bytes(6), new Script()));
+            assertEquals("Invalid SABR expiry", error.getMessage());
+            assertNull(error.getCause());
+        }
+    }
+
+    @Test
+    public void cancellationInterruptsAnInFlightExchange() throws Exception {
+        final CountDownLatch started = new CountDownLatch(1);
+        final CountDownLatch cancelled = new CountDownLatch(1);
+        final Call call = mock(Call.class);
+        when(call.execute()).thenAnswer(invocation -> {
+            started.countDown();
+            assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+            throw new InterruptedIOException("Cancelled fixture");
+        });
+        doAnswer(invocation -> {
+            cancelled.countDown();
+            return null;
+        }).when(call).cancel();
+        final SabrDataSource source = source(request -> call);
+        final DataSpec request = spec();
+        final ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            final Future<?> pending = executor.submit(() ->
+                    assertThrows(InterruptedIOException.class, () -> source.open(request)));
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            source.cancel();
+            pending.get(5, TimeUnit.SECONDS);
+            assertNull(source.getUri());
+            verify(call).cancel();
+            verify(call).execute();
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static byte[] tenSecondSegment(final int number) throws IOException {
+        final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        final CodedOutputStream header = CodedOutputStream.newInstance(bytes);
+        header.writeUInt32(1, 2);
+        header.writeString(2, "v");
+        header.writeInt32(3, 42);
+        header.writeInt32(9, number);
+        header.writeInt64(11, (number - 1) * 10000L);
+        header.writeInt64(12, 10000);
+        header.writeInt64(14, 1);
+        header.flush();
+        return join(bytes(20, bytes.size()), bytes.toByteArray(),
+                bytes(21, 2, 2, number, 22, 1, 2));
+    }
+
+    @Test
+    public void deliversThirtyMinutesOfSyntheticTimelineWithoutSkippingOrReplaying()
+            throws IOException {
+        final byte[][] responses = new byte[180][];
+        final byte[] expected = new byte[181];
+        expected[0] = 11;
+        for (int i = 0; i < responses.length; i++) {
+            responses[i] = tenSecondSegment(i + 1);
+            expected[i + 1] = (byte) (i + 1);
+        }
+        // The last segment number, 180, requires a two-byte protobuf varint.
+        responses[0] = join(bytes(42, 10, 10, 1, 'v', 18, 2, 8, 42, 32, 180, 1,
+                20, 11, 8, 1, 18, 1, 'v', 24, 42, 64, 1, 112, 1,
+                21, 2, 1, 11, 22, 1, 1), responses[0]);
+        final Script script = new Script(responses);
+        final SabrDataSource source = source(script).forPlayback(1800000);
+        source.open(spec());
+        try {
+            assertArrayEquals(expected, drain(source));
+            assertEquals(180, script.requests.size());
+            for (int i = 0; i < responses.length; i++) {
+                assertEquals(Integer.toString(i),
+                        script.requests.get(i).url().queryParameter("rn"));
+                final CodedInputStream body = CodedInputStream.newInstance(script.body(i));
+                assertEquals(10, body.readTag());
+                final CodedInputStream state = CodedInputStream.newInstance(body.readByteArray());
+                assertEquals(224, state.readTag());
+                assertEquals(i * 10000L, state.readInt64());
+            }
+        } finally {
+            source.close();
+        }
     }
 }

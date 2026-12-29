@@ -87,7 +87,7 @@ public final class SabrExtractorAdapter {
         final UriObject uri = http.getUri();
         final long expiry = uri.getExpirationTimestamp();
         if (expiry >= 0 && expiry <= System.currentTimeMillis() / 1000L) {
-            throw new IOException("Expired SABR session");
+            throw new SabrDataSource.ExpiredSessionException();
         }
         final SabrData data = stream.getSabrData();
         final Itag itag = selected.getItag();

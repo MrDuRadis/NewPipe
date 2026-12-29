@@ -103,6 +103,30 @@ jobs:
           arch: ${{ matrix.arch }}
           script: ./gradlew connectedCheck --stacktrace
 
+      - name: Verify the two SABR playback tests on this fork
+        if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          expected = {
+              "preservesAacSamplesAcrossResponses",
+              "playsBothTracksAndSeeksToTheSecondFragment",
+          }
+          found = set()
+          for report in pathlib.Path("app/build/outputs").rglob("TEST-*.xml"):
+              for case in ET.parse(report).iter("testcase"):
+                  if case.get("classname", "").endswith(".SabrMp4Test"):
+                      name = case.get("name")
+                      if any(case.find(tag) is not None for tag in ("error", "failure", "skipped")):
+                          raise SystemExit(f"SabrMp4Test.{name} did not pass")
+                      print(f"SabrMp4Test.{name} PASSED")
+                      found.add(name)
+          if expected - found:
+              raise SystemExit(f"Missing SABR test results: {sorted(expected - found)}")
+          PY
+
       - name: Upload test report when tests fail # because the printed out stacktrace (console) is too short, see also #7553
         uses: actions/upload-artifact@v7
         if: failure()
