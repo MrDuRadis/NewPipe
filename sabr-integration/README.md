@@ -8,7 +8,7 @@ name for serialized download metadata. Its license and author credits are retain
 
 Check out the Android fork and the extractor fork in sibling directories named
 `NewPipe` and `NewPipeExtractor`. Use extractor revision
-`e7ced28646b790375a9f6c54c02e59249d78749e`. With JDK 21, the JDK 17 toolchain and
+`bc2a9751711b0839a809b8905b0a1c3454731e1b`. With JDK 21, the JDK 17 toolchain and
 Android SDK 37 available, run these commands from `NewPipe`.
 
 ```sh
@@ -70,3 +70,16 @@ Each playback keeps up to 48 events in memory. A preloaded item has its own
 log. Turning off WEB SABR invalidates previous reports. Closing the process
 loses them. Clipboard copies are independent. The report excludes video IDs,
 titles, URLs, credentials, raw exceptions, payloads and wall-clock timestamps.
+
+## Reading WEB playback status
+
+In build 16a1, `NOT_PLAYABLE` included every missing or non-OK WEB player
+status. That log cannot be decoded into a specific rejection retroactively.
+Newer reports distinguish missing and unknown status, login or content checks,
+offline streams, player errors and explicit unplayability. A small set of
+known English reason phrases can refine the category. Unrecognized or
+localized messages retain the general status. No server text is copied.
+
+`selected=direct` means the subsequent player events describe the ordinary
+URL source. A ready state or first frame on that source says nothing about
+SABR media delivery. A short report cannot rule out a later failure.
