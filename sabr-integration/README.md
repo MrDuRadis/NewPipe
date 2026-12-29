@@ -50,3 +50,23 @@ playback is established by these checks. To evaluate the hypothesis, compare the
 same public video with the unchanged app on the same connection beyond the reported
 cutoff. Check seeking and background playback. Record only version, time to stall,
 selected format and outcome. Keep signed URLs, visitor data and tokens out of logs.
+
+## Sharing a playback log
+
+With WEB SABR enabled, reopen the video and reproduce the problem. Tap the
+quality button, then **Copy SABR log** at the bottom of the list. If the
+player has already closed, use **Settings → Video and audio → Copy SABR log**
+in the same process. Paste the text into a message, review it and decide
+whether to send it. No upload is performed. No ADB or system log is needed.
+
+The header gives the preview number, Android API level, extractor outcome
+and selection. Times are milliseconds since resolution began. Each track
+reports its open position, request number, media HTTP status, first byte count
+and any failure stage. The player records position, state, first frame and
+numeric errors. A WEB extraction HTTP error is separate from a media HTTP
+status. A request followed by no HTTP event can still be in flight.
+
+Each playback keeps up to 48 events in memory. A preloaded item has its own
+log. Turning off WEB SABR invalidates previous reports. Closing the process
+loses them. Clipboard copies are independent. The report excludes video IDs,
+titles, URLs, credentials, raw exceptions, payloads and wall-clock timestamps.

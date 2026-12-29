@@ -42,9 +42,11 @@ import org.schabi.newpipe.extractor.stream.impl.base.BaseVideoStreamImpl;
 import org.schabi.newpipe.extractor.stream.interfaces.base.BaseVideoStream;
 import org.schabi.newpipe.extractor.stream.mediaformat.AudioMediaFormat;
 import org.schabi.newpipe.extractor.stream.mediaformat.VideoMediaFormat;
+import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
 import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
+import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
 import org.schabi.newpipe.player.stream.StreamCatalog;
 import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.player.ui.VideoQualityMenu;
@@ -152,6 +154,34 @@ public final class SabrResolverTest {
         assertEquals(R.string.sabr_web_http_error, second.reason);
         enable(false);
         assertEquals(0, SabrPlayback.resolve(context, missing, null, null, null).reason);
+    }
+
+    @Test
+    public void exportsOnlyTheActiveItemWithoutIdentifiersOrCredentials() {
+        final var data = new PlayerDataSource(context, null);
+        final var info = info("Ag==");
+        final var active = tag(videoPlayer(data).resolve(info), info);
+        final var log = StreamInfoTag.logOf(active);
+        assertNotNull(log);
+        assertSame(log, StreamInfoTag.logOf(active.withExtras(new Object())));
+        SabrLog.activate(log);
+        final var missing = unavailable(WebSabrSession.Status.NO_CONFIG);
+        final var other = SabrPlayback.resolve(context, missing, null, null, null);
+        assertSame(log, SabrLog.latest());
+        final String report = SabrPlayback.report(context, log);
+        assertTrue(report.contains("selected=SABR"));
+        assertFalse(report.contains("Ag=="));
+        assertFalse(report.contains("AQ=="));
+        assertFalse(report.contains("abcdefghijk"));
+        assertFalse(report.contains("http"));
+        final String fallback = SabrPlayback.report(context, other.log);
+        assertTrue(fallback.contains("fallback=sabr_web_no_config"));
+        assertTrue(fallback.contains("extraction=NO_CONFIG"));
+        assertTrue(fallback.contains("selected=direct"));
+        SabrLog.reset();
+        assertNull(StreamInfoTag.logOf(active));
+        enable(false);
+        assertNull(SabrPlayback.resolve(context, missing, null, null, null).log);
     }
 
     @Test

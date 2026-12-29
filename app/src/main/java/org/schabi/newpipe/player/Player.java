@@ -71,6 +71,7 @@ import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.DefaultRenderersFactory;
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.PlaybackException;
+import com.google.android.exoplayer2.upstream.HttpDataSource;
 import com.google.android.exoplayer2.PlaybackParameters;
 import com.google.android.exoplayer2.Player.PositionInfo;
 import com.google.android.exoplayer2.Timeline;
@@ -96,6 +97,7 @@ import org.schabi.newpipe.extractor.stream.StreamType;
 import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.fragments.detail.VideoDetailFragment;
 import org.schabi.newpipe.local.history.HistoryRecordManager;
+import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.event.PlayerEventListener;
 import org.schabi.newpipe.player.event.PlayerServiceEventListener;
 import org.schabi.newpipe.player.helper.AudioReactor;
@@ -104,6 +106,7 @@ import org.schabi.newpipe.player.helper.LoadController;
 import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.helper.PlayerHelper;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
+import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
 import org.schabi.newpipe.player.mediasession.MediaSessionPlayerUi;
 import org.schabi.newpipe.player.notification.NotificationPlayerUi;
 import org.schabi.newpipe.player.playback.MediaSourceManager;
@@ -1067,8 +1070,21 @@ public final class Player implements PlaybackListener, Listener {
         updatePlaybackState(playWhenReady, playbackState);
     }
 
+    private void recordPlayback(final SabrLog.Event event, final int code) {
+        final SabrLog log = StreamInfoTag.logOf(currentMetadata);
+        if (log != null) {
+            log.player(event, exoPlayerIsNull() ? -1 : simpleExoPlayer.getCurrentPosition(), code);
+        }
+    }
+
     @Override
     public void onPlaybackStateChanged(final int playbackState) {
+        recordPlayback(switch (playbackState) {
+            case com.google.android.exoplayer2.Player.STATE_BUFFERING -> SabrLog.Event.BUFFERING;
+            case com.google.android.exoplayer2.Player.STATE_READY -> SabrLog.Event.READY;
+            case com.google.android.exoplayer2.Player.STATE_ENDED -> SabrLog.Event.ENDED;
+            default -> SabrLog.Event.IDLE;
+        }, playbackState);
         if (DEBUG) {
             Log.d(TAG, "ExoPlayer - onPlaybackStateChanged() called with: "
                     + "playbackState = [" + playbackState + "]");
@@ -1392,6 +1408,7 @@ public final class Player implements PlaybackListener, Listener {
                     Optional.ofNullable(currentMetadata)
                             .flatMap(MediaItemTag::getMaybeAudioTrack).orElse(null);
             currentMetadata = tag;
+            SabrLog.activate(StreamInfoTag.logOf(tag));
 
             if (!currentMetadata.getErrors().isEmpty()) {
                 // new errors might have been added even if previousInfo == tag.getMaybeStreamInfo()
@@ -1490,6 +1507,7 @@ public final class Player implements PlaybackListener, Listener {
 
     @Override
     public void onRenderedFirstFrame() {
+        recordPlayback(SabrLog.Event.FIRST_FRAME, 0);
         UIs.call(PlayerUi::onRenderedFirstFrame);
     }
 
@@ -1554,6 +1572,15 @@ public final class Player implements PlaybackListener, Listener {
     @SuppressWarnings("SwitchIntDef")
     @Override
     public void onPlayerError(@NonNull final PlaybackException error) {
+        recordPlayback(SabrLog.Event.PLAYER_ERROR, error.errorCode);
+        Throwable cause = error.getCause();
+        for (int depth = 0; cause != null && depth < 8; depth++) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException http) {
+                recordPlayback(SabrLog.Event.PLAYER_HTTP, http.responseCode);
+                break;
+            }
+            cause = cause.getCause();
+        }
         Log.e(TAG, "ExoPlayer - onPlayerError() called with:", error);
 
         saveStreamProgressState();

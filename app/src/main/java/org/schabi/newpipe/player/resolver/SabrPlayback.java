@@ -2,6 +2,8 @@
 package org.schabi.newpipe.player.resolver;
 
 import android.content.Context;
+import android.os.Build;
+import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
@@ -18,9 +20,11 @@ import org.schabi.newpipe.extractor.stream.interfaces.base.BaseAudioStream;
 import org.schabi.newpipe.extractor.stream.interfaces.base.BaseVideoStream;
 import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
 import org.schabi.newpipe.player.datasource.sabr.SabrExtractorAdapter;
+import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
 import org.schabi.newpipe.player.stream.StreamCatalog;
 import org.schabi.newpipe.util.ListHelper;
+import org.schabi.newpipe.util.external_communication.ShareUtils;
 
 import java.io.IOException;
 import java.util.List;
@@ -34,12 +38,37 @@ public final class SabrPlayback {
                 .getBoolean(context.getString(R.string.web_sabr_key), false);
     }
 
+    static String report(final Context context, final SabrLog log) {
+        final String pkg = context.getPackageName();
+        final String suffix = pkg.substring(pkg.lastIndexOf('.') + 1);
+        final String build = suffix.matches("b[0-9]+a[0-9]+") ? suffix : "local";
+        final String reason = log.fallback() == 0 ? "none"
+                : context.getResources().getResourceEntryName(log.fallback());
+        return "NewPipe SABR log v1 build=" + build + " api=" + Build.VERSION.SDK_INT
+                + " fallback=" + reason + "\n" + log.snapshot();
+    }
+
+    public static void copyLog(final Context context, @Nullable final SabrLog log) {
+        if (log == null || !log.enabled() || !isEnabled(context)) {
+            Toast.makeText(context, R.string.sabr_log_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ShareUtils.copyToClipboard(context, report(context, log));
+    }
+
     // Keep the result with its item. A shared last-error field would race playlist preloading.
     static final class Selection {
         @Nullable final MediaSource source;
         @StringRes final int reason;
+        @Nullable final SabrLog log;
 
         private Selection(@Nullable final MediaSource source, @StringRes final int reason) {
+            this(source, reason, null);
+        }
+
+        private Selection(@Nullable final MediaSource source, @StringRes final int reason,
+                          @Nullable final SabrLog log) {
+            this.log = log;
             this.source = source;
             this.reason = reason;
         }
@@ -78,6 +107,18 @@ public final class SabrPlayback {
         if (info.getServiceId() != ServiceList.YouTube.getServiceId() || !isEnabled(context)) {
             return new Selection(null, 0);
         }
+        final SabrLog log = new SabrLog(
+                info.getStreamDiagnostics() instanceof WebSabrSession.Status status
+                        ? status : null, quality == null);
+        final Selection result = select(context, info, language, quality, resolution, log);
+        log.selected(result.reason);
+        return new Selection(result.source, result.reason, log);
+    }
+
+    private static Selection select(final Context context, final StreamInfo info,
+                                    @Nullable final String language,
+                                    @Nullable final VideoPlaybackResolver.QualityResolver quality,
+                                    @Nullable final String resolution, final SabrLog log) {
         if (info.getStreamType() != StreamType.VIDEO_STREAM) {
             return new Selection(null, R.string.sabr_not_vod);
         }
@@ -98,7 +139,7 @@ public final class SabrPlayback {
         try {
             if (quality == null) {
                 final MediaSource source = SabrExtractorAdapter.mediaSource(info, web.getManifest(),
-                        track, null, StreamInfoTag.of(info, audio, sound));
+                        track, null, StreamInfoTag.of(info, audio, sound).withLog(log), log);
                 return new Selection(source, 0);
             }
             final var video = ListHelper.getSortedStreamVideosList(context, List.of(),
@@ -116,7 +157,7 @@ public final class SabrPlayback {
             }
             final MediaSource source = SabrExtractorAdapter.mediaSource(info, web.getManifest(),
                     track, (BaseVideoStream) video.get(picture).getTrack(),
-                    StreamInfoTag.of(info, video, picture, audio, sound));
+                    StreamInfoTag.of(info, video, picture, audio, sound).withLog(log), log);
             return new Selection(source, 0);
         } catch (final SabrDataSource.ExpiredSessionException expired) {
             return new Selection(null, R.string.sabr_expired);

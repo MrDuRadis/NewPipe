@@ -177,6 +177,7 @@ jobs:
               "resolvesWebInBothPlayersAndPreservesQueueMetadata",
               "showsTheActualFallbackWithoutChangingQualityIndices",
               "distinguishesWebFailuresForEachItem",
+              "exportsOnlyTheActiveItemWithoutIdentifiersOrCredentials",
               "fallsBackBeforePlaybackWhenWebSessionIsIncomplete",
           }
           found = set()

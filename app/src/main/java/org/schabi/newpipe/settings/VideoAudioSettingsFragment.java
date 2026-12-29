@@ -8,10 +8,13 @@ import android.text.format.DateUtils;
 import android.widget.Toast;
 
 import androidx.preference.ListPreference;
+import androidx.preference.Preference;
 
 import com.google.android.material.snackbar.Snackbar;
 
 import org.schabi.newpipe.R;
+import org.schabi.newpipe.player.datasource.sabr.SabrLog;
+import org.schabi.newpipe.player.resolver.SabrPlayback;
 import org.schabi.newpipe.util.ListHelper;
 import org.schabi.newpipe.util.PermissionHelper;
 
@@ -24,10 +27,19 @@ public class VideoAudioSettingsFragment extends BasePreferenceFragment {
     @Override
     public void onCreatePreferences(final Bundle savedInstanceState, final String rootKey) {
         addPreferencesFromResourceRegistry();
+        final Preference copyLog = requirePreference(R.string.sabr_copy_log_key);
+        copyLog.setOnPreferenceClickListener(preference -> {
+            SabrPlayback.copyLog(requireContext(), SabrLog.latest());
+            return true;
+        });
 
         updateSeekOptions();
         updateResolutionOptions();
         listener = (sharedPreferences, key) -> {
+
+            if (getString(R.string.web_sabr_key).equals(key)) {
+                SabrLog.reset();
+            }
 
             // on M and above, if user chooses to minimise to popup player on exit
             // and the app doesn't have display over other apps permission,

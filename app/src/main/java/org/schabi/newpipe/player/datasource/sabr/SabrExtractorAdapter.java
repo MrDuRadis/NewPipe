@@ -35,6 +35,13 @@ public final class SabrExtractorAdapter {
     private SabrExtractorAdapter() {
     }
 
+    public static MediaSource mediaSource(final StreamInfo info, final YoutubeSabrStream stream,
+                                          final BaseAudioStream audio,
+                                          @Nullable final BaseVideoStream video,
+                                          final Object tag) throws IOException {
+        return mediaSource(info, stream, audio, video, tag, null);
+    }
+
     /**
      * Select audio only or pair it with the requested video from the same manifest.
      * @param info original extraction
@@ -42,13 +49,14 @@ public final class SabrExtractorAdapter {
      * @param audio selected M4A track
      * @param video selected AVC track, or null for background playback
      * @param tag metadata used by the playback queue
+     * @param log optional, per-source playback diagnostics
      * @return a source for the selected tracks
      * @throws IOException if the session or selection is invalid
      */
     public static MediaSource mediaSource(final StreamInfo info, final YoutubeSabrStream stream,
                                           final BaseAudioStream audio,
                                           @Nullable final BaseVideoStream video,
-                                          final Object tag)
+                                          final Object tag, @Nullable final SabrLog log)
             throws IOException {
         if (info.getStreams().stream().noneMatch(candidate -> candidate == stream)
                 || audio.getMediaFormat() != AudioMediaFormat.M4A
@@ -56,6 +64,7 @@ public final class SabrExtractorAdapter {
             throw new IOException("Expected an extracted SABR manifest with MP4 audio");
         }
         final SabrDataSource audioSource = openTrack(info.getId(), stream, sound);
+        audioSource.attachLog(log);
         long duration = durationMs(sound, info);
         SabrDataSource videoSource = null;
         final Itag selectedVideo;
@@ -66,6 +75,7 @@ public final class SabrExtractorAdapter {
             }
             selectedVideo = picture.getItag();
             videoSource = openTrack(info.getId(), stream, picture);
+            videoSource.attachLog(log);
             duration = Math.min(duration, durationMs(picture, info));
         } else {
             selectedVideo = null;
