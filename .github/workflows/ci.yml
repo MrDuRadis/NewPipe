@@ -65,7 +65,11 @@ jobs:
           distribution: "temurin"
           cache: 'gradle'
 
-      - name: Build debug APK and run jvm tests
+      - name: Isolate the SABR preview from previous debug signatures
+        if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
+        run: echo "ORG_GRADLE_PROJECT_sabrPreview=${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+
+      - name: Build continuous APK and run JVM tests
         run: ./gradlew assembleContinuous lintContinuous testDebugUnitTest --stacktrace -DskipFormatKtlint
 
       - name: Upload APK
@@ -73,6 +77,40 @@ jobs:
         with:
           name: app
           path: app/build/outputs/apk/continuous/*.apk
+
+  install-preview:
+    if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
+    needs: build-and-test-jvm
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: app
+          path: preview
+      - name: Verify the preview package and signer
+        run: |
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify --print-certs preview/app-continuous.apk
+          package=$("$tools/aapt" dump badging preview/app-continuous.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          [[ "$package" =~ ^org[.]schabi[.]newpipe[.]sabr[.]b${GITHUB_RUN_NUMBER}a[0-9]+$ ]]
+          echo "PREVIEW_APP_ID=$package" >> "$GITHUB_ENV"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the uploaded APK on Android 15
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          script: |
+            adb install preview/app-continuous.apk
+            adb shell pm path "$PREVIEW_APP_ID" | grep '^package:'
 
   test-android:
     runs-on: ubuntu-latest

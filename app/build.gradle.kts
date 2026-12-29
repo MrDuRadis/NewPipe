@@ -89,8 +89,14 @@ configure<ApplicationExtension> {
             signingConfig = signingConfigs.getByName("debug")
             isDefault = true
 
-            // suffix the app id and the app name with git branch name
-            if (normalizedWorkingBranch.isEmpty() || workingBranch in defaultBranches) {
+            // Ephemeral CI runners use different debug signing keys. Give each optional
+            // preview its own app ID so installing it cannot replace an earlier build.
+            val preview = providers.gradleProperty("sabrPreview").orNull
+            if (preview != null) {
+                require(preview.matches(Regex("[0-9]+a[0-9]+")))
+                applicationIdSuffix = ".sabr.b$preview"
+                resValue("string", "app_name", "NewPipe SABR $preview")
+            } else if (normalizedWorkingBranch.isEmpty() || workingBranch in defaultBranches) {
                 applicationIdSuffix = ".continuous"
                 resValue("string", "app_name", "NewPipe Continuous")
             } else {
