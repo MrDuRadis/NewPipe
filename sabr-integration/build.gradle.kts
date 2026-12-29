@@ -30,6 +30,7 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    compileOnly("androidx.annotation:annotation:1.9.1")
     implementation(libs.newpipe.extractor)
     implementation(libs.google.exoplayer.core)
     implementation(libs.google.exoplayer.datasource)
