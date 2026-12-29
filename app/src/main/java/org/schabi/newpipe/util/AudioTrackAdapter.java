@@ -12,7 +12,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import org.schabi.newpipe.R;
-import org.schabi.newpipe.extractor.stream.AudioStream;
+import org.schabi.newpipe.player.stream.AudioStream;
 import org.schabi.newpipe.util.StreamItemAdapter.StreamInfoWrapper;
 
 import java.io.Serializable;

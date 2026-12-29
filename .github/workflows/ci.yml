@@ -38,6 +38,15 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check out the matching extractor
+        uses: actions/checkout@v6
+        with:
+          repository: MrDuRadis/NewPipeExtractor
+          ref: 7429614e381d248c3b6276fd11feeefd9763c410
+          path: NewPipeExtractor
+          persist-credentials: false
       - uses: gradle/actions/wrapper-validation@v6
 
       - name: create and checkout branch
@@ -50,7 +59,9 @@ jobs:
       - name: set up JDK
         uses: actions/setup-java@v5
         with:
-          java-version: 21
+          java-version: |
+            17
+            21
           distribution: "temurin"
           cache: 'gradle'
 
@@ -81,6 +92,15 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check out the matching extractor
+        uses: actions/checkout@v6
+        with:
+          repository: MrDuRadis/NewPipeExtractor
+          ref: 7429614e381d248c3b6276fd11feeefd9763c410
+          path: NewPipeExtractor
+          persist-credentials: false
 
       - name: Enable KVM
         run: |
@@ -91,7 +111,9 @@ jobs:
       - name: set up JDK
         uses: actions/setup-java@v5
         with:
-          java-version: 21
+          java-version: |
+            17
+            21
           distribution: "temurin"
           cache: 'gradle'
 

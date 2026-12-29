@@ -1,5 +1,6 @@
 package org.schabi.newpipe.player.resolver;
 
+import org.schabi.newpipe.player.stream.StreamCatalog;
 import static org.schabi.newpipe.util.ListHelper.getFilteredAudioStreams;
 import static org.schabi.newpipe.util.ListHelper.getPlayableStreams;
 
@@ -11,10 +12,10 @@ import androidx.annotation.Nullable;
 
 import com.google.android.exoplayer2.source.MediaSource;
 
-import org.schabi.newpipe.extractor.stream.AudioStream;
-import org.schabi.newpipe.extractor.stream.Stream;
+import org.schabi.newpipe.player.stream.AudioStream;
+import org.schabi.newpipe.player.stream.Stream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
-import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
 import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
@@ -53,8 +54,13 @@ public class AudioPlaybackResolver implements PlaybackResolver {
             return liveSource;
         }
 
+        final MediaSource web = SabrPlayback.resolve(context, info, audioTrack, null, null);
+        if (web != null) {
+            return web;
+        }
+
         final List<AudioStream> audioStreams =
-                getFilteredAudioStreams(context, info.getAudioStreams());
+                getFilteredAudioStreams(context, StreamCatalog.direct(info).getAudioStreams());
         final Stream stream;
         final MediaItemTag tag;
 
@@ -65,7 +71,7 @@ public class AudioPlaybackResolver implements PlaybackResolver {
             tag = StreamInfoTag.of(info, audioStreams, audioIndex);
         } else {
             final List<VideoStream> videoStreams =
-                    getPlayableStreams(info.getVideoStreams(), info.getServiceId());
+                    getPlayableStreams(StreamCatalog.direct(info).getVideoStreams(), info.getServiceId());
             if (!videoStreams.isEmpty()) {
                 final int index = ListHelper.getDefaultResolutionIndex(context, videoStreams);
                 stream = getStreamForIndex(index, videoStreams);

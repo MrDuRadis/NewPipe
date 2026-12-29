@@ -1,5 +1,6 @@
 package org.schabi.newpipe.player.playback;
 
+import org.schabi.newpipe.player.stream.StreamCatalog;
 import android.os.Handler;
 import android.util.Log;
 
@@ -436,9 +437,9 @@ public class MediaSourceManager {
                         .orElseGet(() -> {
                             final String message = "Unable to resolve source from stream info. "
                                     + "URL: " + stream.getUrl()
-                                    + ", audio count: " + streamInfo.getAudioStreams().size()
-                                    + ", video count: " + streamInfo.getVideoOnlyStreams().size()
-                                    + ", " + streamInfo.getVideoStreams().size();
+                                    + ", audio count: " + StreamCatalog.direct(streamInfo).getAudioStreams().size()
+                                    + ", video count: " + StreamCatalog.direct(streamInfo).getVideoOnlyStreams().size()
+                                    + ", " + StreamCatalog.direct(streamInfo).getVideoStreams().size();
                             return FailedMediaSource.of(stream,
                                     new MediaSourceResolutionException(message));
                         })

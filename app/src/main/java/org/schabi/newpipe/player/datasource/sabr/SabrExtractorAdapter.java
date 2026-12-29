@@ -38,7 +38,8 @@ public final class SabrExtractorAdapter {
     /** Select audio only or pair it with the requested video from the same manifest. */
     public static MediaSource mediaSource(final StreamInfo info, final YoutubeSabrStream stream,
                                           final BaseAudioStream audio,
-                                          @Nullable final BaseVideoStream video)
+                                          @Nullable final BaseVideoStream video,
+                                          final Object tag)
             throws IOException {
         if (info.getStreams().stream().noneMatch(candidate -> candidate == stream)
                 || audio.getMediaFormat() != AudioMediaFormat.M4A
@@ -65,7 +66,7 @@ public final class SabrExtractorAdapter {
         final SabrRenewal.Tracks original = new SabrRenewal.Tracks(audioSource, videoSource);
         final SabrRenewal renewal = new SabrRenewal(original,
                 () -> refresh(videoId, selectedAudio, selectedVideo));
-        return SabrMediaSource.create(duration, audioSource, videoSource, renewal);
+        return SabrMediaSource.create(duration, audioSource, videoSource, renewal, tag);
     }
 
     // Run once on a loader thread. Let the extractor use its registered WEB provider.

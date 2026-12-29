@@ -1,5 +1,6 @@
 package org.schabi.newpipe.fragments.detail;
 
+import org.schabi.newpipe.player.stream.StreamCatalog;
 import static android.text.TextUtils.isEmpty;
 import static org.schabi.newpipe.extractor.StreamingService.ServiceInfo.MediaCapability.COMMENTS;
 import static org.schabi.newpipe.extractor.stream.StreamExtractor.NO_AGE_LIMIT;
@@ -77,11 +78,11 @@ import org.schabi.newpipe.extractor.NewPipe;
 import org.schabi.newpipe.extractor.comments.CommentsInfoItem;
 import org.schabi.newpipe.extractor.exceptions.ContentNotSupportedException;
 import org.schabi.newpipe.extractor.exceptions.ExtractionException;
-import org.schabi.newpipe.extractor.stream.AudioStream;
-import org.schabi.newpipe.extractor.stream.Stream;
+import org.schabi.newpipe.player.stream.AudioStream;
+import org.schabi.newpipe.player.stream.Stream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamType;
-import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.fragments.BackPressable;
 import org.schabi.newpipe.fragments.BaseStateFragment;
 import org.schabi.newpipe.fragments.EmptyFragment;
@@ -1641,11 +1642,11 @@ public final class VideoDetailFragment
         binding.detailControlsDownload.setVisibility(
                 StreamTypeUtil.isLiveStream(info.getStreamType()) ? View.GONE : View.VISIBLE);
         binding.detailControlsBackground.setVisibility(
-                info.getAudioStreams().isEmpty() && info.getVideoStreams().isEmpty()
+                StreamCatalog.direct(info).getAudioStreams().isEmpty() && StreamCatalog.direct(info).getVideoStreams().isEmpty()
                         ? View.GONE : View.VISIBLE);
 
         final boolean noVideoStreams =
-                info.getVideoStreams().isEmpty() && info.getVideoOnlyStreams().isEmpty();
+                StreamCatalog.direct(info).getVideoStreams().isEmpty() && StreamCatalog.direct(info).getVideoOnlyStreams().isEmpty();
         binding.detailControlsPopup.setVisibility(noVideoStreams ? View.GONE : View.VISIBLE);
         binding.detailThumbnailPlayButton.setImageResource(
                 noVideoStreams ? R.drawable.ic_headset_shadow : R.drawable.ic_play_arrow_shadow);
@@ -2193,8 +2194,8 @@ public final class VideoDetailFragment
         final List<VideoStream> videoStreamsForExternalPlayers =
                 ListHelper.getSortedStreamVideosList(
                         activity,
-                        getUrlAndNonTorrentStreams(currentInfo.getVideoStreams()),
-                        getUrlAndNonTorrentStreams(currentInfo.getVideoOnlyStreams()),
+                        getUrlAndNonTorrentStreams(StreamCatalog.direct(currentInfo).getVideoStreams()),
+                        getUrlAndNonTorrentStreams(StreamCatalog.direct(currentInfo).getVideoOnlyStreams()),
                         false,
                         false
                 );
@@ -2233,7 +2234,7 @@ public final class VideoDetailFragment
         }
 
         final List<AudioStream> audioStreams = getUrlAndNonTorrentStreams(
-                currentInfo.getAudioStreams());
+                StreamCatalog.direct(currentInfo).getAudioStreams());
         final List<AudioStream> audioTracks =
                 ListHelper.getFilteredAudioStreams(activity, audioStreams);
 

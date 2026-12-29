@@ -26,13 +26,13 @@ include(":app") // androidApp
 include(":desktopApp")
 include("shared")
 
-// Use a local copy of NewPipe Extractor by uncommenting the lines below.
-// We assume, that NewPipe and NewPipe Extractor have the same parent directory.
-// If this is not the case, please change the path in includeBuild().
-
-//    includeBuild("../NewPipeExtractor") {
-//        dependencySubstitution {
-//            substitute(module("com.github.TeamNewPipe:NewPipeExtractor"))
-//                .using(project(":extractor"))
-//        }
-//    }
+// Use the same extractor revision for the APK and the offline integration suite.
+// The fork CI checks it out inside the workspace. Local builds may use a sibling clone.
+val extractorPath = if (file("NewPipeExtractor").isDirectory) "NewPipeExtractor" else "../NewPipeExtractor"
+if (file(extractorPath).isDirectory) {
+    includeBuild(extractorPath) {
+        dependencySubstitution {
+            substitute(module("com.github.MrDuRadis:NewPipeExtractor")).using(project(":extractor"))
+        }
+    }
+}
