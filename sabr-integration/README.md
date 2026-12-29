@@ -8,7 +8,7 @@ name for serialized download metadata. Its license and author credits are retain
 
 Check out the Android fork and the extractor fork in sibling directories named
 `NewPipe` and `NewPipeExtractor`. Use extractor revision
-`7429614e381d248c3b6276fd11feeefd9763c410`. With JDK 21, the JDK 17 toolchain and
+`e7ced28646b790375a9f6c54c02e59249d78749e`. With JDK 21, the JDK 17 toolchain and
 Android SDK 37 available, run these commands from `NewPipe`.
 
 ```sh
@@ -21,10 +21,18 @@ The last command needs an emulator or device. CI checks out the same extractor
 inside the Android workspace for the app jobs. The standalone build uses a sibling
 checkout. Both compile the same adapter, transport and selection code.
 
+The fork CI gives each preview its own app ID and label (for example,
+**NewPipe SABR 15a1**). This allows installation alongside older debug APKs
+signed with other keys. Each preview starts with its own local data and settings.
+For a local build, pass `-PsabrPreview=15a1` to select this same naming scheme.
+
 In **Settings → Video and audio** enable **Try YouTube WEB SABR**, then reopen
 a video. The switch is off by default. When the video resolver selects WEB, the
 quality menu shows **SABR** before the format. This indicates source selection
 only. A playback test still needs to check whether the server delivers media.
+A grey SABR row above MPEG-4 qualities means direct playback was selected.
+It reports the failed stage for this video. A WEB player HTTP error does not
+identify a particular status code or imply any SABR media request was made.
 Turn the switch off and reopen the same video to compare with the direct path
 on the same extractor. This does not restore the older extractor version.
 

@@ -24,6 +24,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.schabi.newpipe.R;
+import org.schabi.newpipe.extractor.services.youtube.extractors.WebSabrSession;
 import org.schabi.newpipe.extractor.services.youtube.stream.Itag;
 import org.schabi.newpipe.extractor.services.youtube.stream.SabrData;
 import org.schabi.newpipe.extractor.services.youtube.stream.YoutubeBaseAudioDemuxedStream;
@@ -127,6 +128,30 @@ public final class SabrResolverTest {
                         return 0;
                     }
                 });
+    }
+
+    private static StreamInfo unavailable(final WebSabrSession.Status status) {
+        return new StreamInfo(YouTube.getServiceId(), URL, URL, StreamType.VIDEO_STREAM,
+                "abcdefghijk", "Fixture", 0) {
+            @Override
+            public WebSabrSession.Status getStreamDiagnostics() {
+                return status;
+            }
+        };
+    }
+
+    @Test
+    public void distinguishesWebFailuresForEachItem() {
+        final var missing = unavailable(WebSabrSession.Status.NO_CONFIG);
+        final var denied = unavailable(WebSabrSession.Status.HTTP_ERROR);
+        final var first = SabrPlayback.resolve(context, missing, null, null, null);
+        final var second = SabrPlayback.resolve(context, denied, null, null, null);
+        assertNull(first.source);
+        assertNull(second.source);
+        assertEquals(R.string.sabr_web_no_config, first.reason);
+        assertEquals(R.string.sabr_web_http_error, second.reason);
+        enable(false);
+        assertEquals(0, SabrPlayback.resolve(context, missing, null, null, null).reason);
     }
 
     @Test

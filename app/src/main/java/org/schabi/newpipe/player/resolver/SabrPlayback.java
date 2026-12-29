@@ -11,6 +11,7 @@ import com.google.android.exoplayer2.source.MediaSource;
 
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.extractor.ServiceList;
+import org.schabi.newpipe.extractor.services.youtube.extractors.WebSabrSession;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamType;
 import org.schabi.newpipe.extractor.stream.interfaces.base.BaseAudioStream;
@@ -44,6 +45,32 @@ public final class SabrPlayback {
         }
     }
 
+    @StringRes
+    private static int sessionFallback(final StreamInfo info) {
+        if (!(info.getStreamDiagnostics() instanceof WebSabrSession.Status status)) {
+            return R.string.sabr_no_session;
+        }
+        return switch (status) {
+            case NO_PROVIDER -> R.string.sabr_web_no_provider;
+            case PROVIDER_UNAVAILABLE -> R.string.sabr_web_provider_unavailable;
+            case PROVIDER_ERROR -> R.string.sabr_web_provider_error;
+            case INCOMPLETE_TOKENS -> R.string.sabr_web_incomplete_tokens;
+            case REQUEST_FAILED -> R.string.sabr_web_request_failed;
+            case HTTP_ERROR -> R.string.sabr_web_http_error;
+            case NOT_PLAYABLE -> R.string.sabr_web_not_playable;
+            case WRONG_VIDEO -> R.string.sabr_web_wrong_video;
+            case NO_ENDPOINT -> R.string.sabr_web_no_endpoint;
+            case NO_CONFIG -> R.string.sabr_web_no_config;
+            case NO_FORMATS -> R.string.sabr_web_no_formats;
+            case INVALID_ENDPOINT -> R.string.sabr_web_invalid_endpoint;
+            case NO_AUDIO -> R.string.sabr_web_no_audio;
+            case FORMAT_ERROR -> R.string.sabr_web_format_error;
+            case AVAILABLE -> R.string.sabr_web_available;
+            case NOT_REQUESTED -> R.string.sabr_web_not_requested;
+            case EXPIRED -> R.string.sabr_expired;
+        };
+    }
+
     static Selection resolve(final Context context, final StreamInfo info,
                                @Nullable final String language,
                                @Nullable final VideoPlaybackResolver.QualityResolver quality,
@@ -56,7 +83,7 @@ public final class SabrPlayback {
         }
         final StreamCatalog web = StreamCatalog.web(info);
         if (web.getManifest() == null) {
-            return new Selection(null, R.string.sabr_no_session);
+            return new Selection(null, sessionFallback(info));
         }
         if (web.getAudioStreams().isEmpty()) {
             return new Selection(null, R.string.sabr_no_audio);
