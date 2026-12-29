@@ -11,6 +11,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.schabi.newpipe.player.datasource.sabr.UmpTrackReaderTest.AUDIO;
@@ -25,6 +26,9 @@ import com.google.android.exoplayer2.upstream.TransferListener;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.util.ArrayList;
+import java.util.List;
 
 import okhttp3.Call;
 import okhttp3.MediaType;
@@ -45,8 +49,30 @@ public final class SabrDataSourceTest {
     }
 
     private static Response response(final Request request, final int status, final String type) {
-        final byte[] payload = bytes(20, 7, 8, 1, 18, 1, 'v', 24, 42,
-                21, 3, 1, 11, 12, 22, 1, 1);
+        return response(request, status, type, join(initial(1), segment(1, 0, 12)));
+    }
+
+    private static byte[] join(final byte[]... parts) {
+        final Buffer buffer = new Buffer();
+        for (final byte[] part : parts) {
+            buffer.write(part);
+        }
+        return buffer.readByteArray();
+    }
+
+    private static byte[] initial(final int last) {
+        return bytes(42, 9, 10, 1, 'v', 18, 2, 8, 42, 32, last,
+                20, 11, 8, 1, 18, 1, 'v', 24, 42, 64, 1, 112, 1,
+                21, 2, 1, 11, 22, 1, 1);
+    }
+
+    private static byte[] segment(final int index, final int start, final int value) {
+        return bytes(20, 15, 8, 2, 18, 1, 'v', 24, 42, 72, index,
+                88, start, 96, 10, 112, 1, 21, 2, 2, value, 22, 1, 2);
+    }
+
+    private static Response response(final Request request, final int status,
+                                     final String type, final byte[] payload) {
         return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                 .code(status).message("fixture")
                 .body(ResponseBody.create(payload, MediaType.get(type))).build();
@@ -60,7 +86,7 @@ public final class SabrDataSourceTest {
     public void sendsSessionOnlyInBodyAndDeliversOnlyMediaToPlayer() throws IOException {
         final Call call = mock(Call.class);
         final SabrDataSource source = source(request -> {
-            assertEquals(ENDPOINT, request.url().toString());
+            assertEquals(ENDPOINT + "&rn=0", request.url().toString());
             assertEquals("POST", request.method());
             assertEquals(UMP, request.header("Accept"));
             assertNull(request.header("Cookie"));
@@ -82,7 +108,8 @@ public final class SabrDataSourceTest {
         assertEquals(C.LENGTH_UNSET, source.open(spec));
         assertSame(spec.uri, source.getUri());
         final byte[] buffer = new byte[8];
-        assertEquals(2, source.read(buffer, 1, 7));
+        assertEquals(1, source.read(buffer, 1, 7));
+        assertEquals(1, source.read(buffer, 2, 6));
         assertArrayEquals(bytes(0, 11, 12, 0, 0, 0, 0, 0), buffer);
         assertEquals(C.RESULT_END_OF_INPUT, source.read(buffer, 0, 8));
         source.cancel();
@@ -91,7 +118,7 @@ public final class SabrDataSourceTest {
         source.close();
         assertNull(source.getUri());
         verify(listener).onTransferStart(source, spec, true);
-        verify(listener).onBytesTransferred(source, spec, true, 2);
+        verify(listener, times(2)).onBytesTransferred(source, spec, true, 1);
         verify(listener).onTransferEnd(source, spec, true);
     }
 
@@ -141,5 +168,146 @@ public final class SabrDataSourceTest {
             verify(call).execute();
             source.close();
         }
+    }
+    private static final class Script implements Call.Factory {
+        private final byte[][] responses;
+        private final List<Request> requests = new ArrayList<>();
+
+        Script(final byte[]... responses) {
+            this.responses = responses;
+        }
+
+        @Override
+        public Call newCall(final Request request) {
+            final int index = requests.size();
+            requests.add(request);
+            if (index >= responses.length) {
+                throw new AssertionError("Unexpected extra SABR exchange");
+            }
+            final Call call = mock(Call.class);
+            final byte[] payload = responses[index];
+            try {
+                when(call.execute()).thenReturn(payload == null
+                        ? response(request, 403, "text/html")
+                        : response(request, 200, UMP, payload));
+            } catch (final IOException error) {
+                throw new AssertionError(error);
+            }
+            return call;
+        }
+
+        byte[] body(final int index) throws IOException {
+            final Buffer buffer = new Buffer();
+            requests.get(index).body().writeTo(buffer);
+            return buffer.readByteArray();
+        }
+    }
+
+    private static byte[] drain(final SabrDataSource source) throws IOException {
+        final Buffer result = new Buffer();
+        final byte[] buffer = new byte[8];
+        int count;
+        while ((count = source.read(buffer, 0, buffer.length)) != C.RESULT_END_OF_INPUT) {
+            result.write(buffer, 0, count);
+        }
+        return result.readByteArray();
+    }
+
+    @Test
+    public void chainsResponsesUntilDeclaredEndAndResetsOnReopen() throws IOException {
+        final Script script = new Script(
+                join(initial(3), segment(1, 0, 12), bytes(35, 6, 58, 1, 77, 66, 1, 'v')),
+                join(segment(2, 10, 13), segment(3, 20, 14)),
+                join(initial(1), segment(1, 0, 15)));
+        final SabrDataSource source = source(script);
+        final DataSpec spec = spec();
+        final TransferListener listener = mock(TransferListener.class);
+        source.addTransferListener(listener);
+        source.open(spec);
+        assertArrayEquals(bytes(11, 12, 13, 14), drain(source));
+        assertEquals(-1, source.read(new byte[1], 0, 1));
+        source.close();
+        verify(listener).onTransferStart(source, spec, true);
+        verify(listener).onTransferEnd(source, spec, true);
+        assertEquals(2, script.requests.size());
+        assertEquals(ENDPOINT + "&rn=1", script.requests.get(1).url().toString());
+        // Position, initialization, buffered range, config, selected track and context.
+        assertArrayEquals(bytes(
+                10, 6, 224, 1, 10, 192, 2, 1,
+                18, 2, 8, 42,
+                26, 21, 10, 2, 8, 42, 16, 0, 24, 10, 32, 1, 40, 1,
+                50, 7, 8, 0, 16, 10, 24, 232, 7,
+                42, 1, 5, 130, 1, 2, 8, 42,
+                154, 1, 15, 10, 7, 128, 1, 1, 138, 1, 1, 'x', 18, 1, 6, 26, 1, 77),
+                script.body(1));
+        source.open(spec);
+        assertArrayEquals(bytes(11, 15), drain(source));
+        assertEquals(ENDPOINT + "&rn=0", script.requests.get(2).url().toString());
+        assertArrayEquals(script.body(0), script.body(2));
+        source.close();
+    }
+
+    @Test
+    public void acceptsInitializationAloneThenRequiresProgress() throws IOException {
+        final Script script = new Script(initial(1), segment(1, 0, 22));
+        final SabrDataSource source = source(script);
+        source.open(spec());
+        assertArrayEquals(bytes(11, 22), drain(source));
+        source.close();
+        final SabrDataSource stalled = source(new Script(initial(1), bytes(35, 0)));
+        stalled.open(spec());
+        assertThrows(IOException.class, () -> drain(stalled));
+        assertNull(stalled.getUri());
+    }
+
+    @Test
+    public void stopsBeforeDeliveringDuplicatesGapsOrChangedMetadata() throws IOException {
+        for (final byte[] invalid : new byte[][]{
+                segment(1, 0, 99), segment(3, 20, 99), segment(2, 25, 99),
+                initial(3), initial(2), bytes(42, 9, 10, 1, 'x', 18, 2, 8, 42, 32, 3)}) {
+            final SabrDataSource source = source(new Script(
+                    join(initial(3), segment(1, 0, 12)), invalid));
+            source.open(spec());
+            final byte[] data = new byte[1];
+            assertEquals(1, source.read(data, 0, 1));
+            assertEquals(1, source.read(data, 0, 1));
+            assertThrows(IOException.class, () -> source.read(data, 0, 1));
+            assertEquals(12, data[0]);
+            assertNull(source.getUri());
+        }
+    }
+
+    @Test
+    public void stopsOnDeniedContinuationWithoutRetry() throws IOException {
+        final Script script = new Script(join(initial(2), segment(1, 0, 12)), null);
+        final SabrDataSource source = source(script);
+        source.open(spec());
+        assertEquals("SABR HTTP 403",
+                assertThrows(IOException.class, () -> drain(source)).getMessage());
+        assertThrows(IOException.class, () -> drain(source));
+        assertNull(source.getUri());
+        assertEquals(2, script.requests.size());
+    }
+
+    @Test
+    public void rejectsWrongPolicyRestartOrUnboundedDelay() throws IOException {
+        for (final byte[] policy : new byte[][]{
+                bytes(35, 3, 66, 1, 'x'), bytes(35, 2, 72, 1), bytes(35, 4, 32, 255, 255, 2)}) {
+            final SabrDataSource source = source(new Script(join(initial(2), policy)));
+            source.open(spec());
+            assertThrows(IOException.class, () -> drain(source));
+        }
+    }
+
+    @Test
+    public void cancellationPreventsNextExchange() throws IOException {
+        final Script script = new Script(initial(1));
+        final SabrDataSource source = source(script);
+        source.open(spec());
+        assertEquals(1, source.read(new byte[1], 0, 1));
+        source.cancel();
+        assertThrows(InterruptedIOException.class, () -> drain(source));
+        assertNull(source.getUri());
+        assertEquals(1, script.requests.size());
     }
 }

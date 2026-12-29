@@ -26,6 +26,11 @@ final class SabrWire {
         String xtags;
         long length = -1;
         boolean compressed;
+        boolean initialization;
+        int number = -1;
+        long startMs;
+        long durationMs;
+        boolean partial;
     }
 
     static Header header(final byte[] bytes) throws IOException {
@@ -52,6 +57,25 @@ final class SabrWire {
                 case 56: // compression_type
                     result.compressed = input.readInt32() != 0;
                     break;
+                case 64:
+                    result.initialization = input.readBool();
+                    break;
+                case 72:
+                    result.number = input.readInt32();
+                    break;
+                case 88:
+                    result.startMs = input.readInt64();
+                    break;
+                case 96:
+                    result.durationMs = input.readInt64();
+                    break;
+                case 122:
+                    readTimeRange(result, CodedInputStream.newInstance(input.readByteArray()));
+                    break;
+                case 136:
+                case 144:
+                    result.partial |= input.readInt64() != 0;
+                    break;
                 case 106: // format_id
                     readFormat(result, CodedInputStream.newInstance(input.readByteArray()));
                     break;
@@ -70,6 +94,38 @@ final class SabrWire {
             throw new IOException("Missing media format");
         }
         return result;
+    }
+
+    private static void readTimeRange(final Header header, final CodedInputStream input)
+            throws IOException {
+        long start = 0;
+        long duration = 0;
+        int scale = 0;
+        while (!input.isAtEnd()) {
+            final int tag = input.readTag();
+            switch (tag) {
+                case 8:
+                    start = input.readInt64();
+                    break;
+                case 16:
+                    duration = input.readInt64();
+                    break;
+                case 24:
+                    scale = input.readInt32();
+                    break;
+                default:
+                    skip(input, tag);
+                    break;
+            }
+        }
+        if (scale > 0) {
+            if (header.startMs == 0) {
+                header.startMs = (long) Math.floor(start * 1000.0 / scale);
+            }
+            if (header.durationMs == 0) {
+                header.durationMs = (long) Math.ceil(duration * 1000.0 / scale);
+            }
+        }
     }
 
     private static void setItag(final Header header, final int value) throws IOException {
@@ -93,7 +149,7 @@ final class SabrWire {
         header.xtags = value;
     }
 
-    private static void readFormat(final Header header, final CodedInputStream input)
+    static void readFormat(final Header header, final CodedInputStream input)
             throws IOException {
         while (!input.isAtEnd()) {
             final int tag = input.readTag();
@@ -128,7 +184,7 @@ final class SabrWire {
         }
     }
 
-    private static void skip(final CodedInputStream input, final int tag) throws IOException {
+    static void skip(final CodedInputStream input, final int tag) throws IOException {
         if (!input.skipField(tag)) {
             throw new IOException("Unexpected protobuf end group");
         }
@@ -148,6 +204,11 @@ final class SabrWire {
 
     static byte[] initialRequest(final SabrTrack track, final byte[] config,
                                  final byte[] token) throws IOException {
+        return request(track, config, token, new SabrSession(track));
+    }
+
+    static byte[] request(final SabrTrack track, final byte[] config, final byte[] token,
+                          final SabrSession session) throws IOException {
         if (config.length == 0 || token.length == 0) {
             throw new IOException("Missing SABR configuration or token");
         }
@@ -166,14 +227,34 @@ final class SabrWire {
         });
         return encode(out -> {
             out.writeByteArray(1, encode(state -> {
-                state.writeInt64(28, 0);
+                state.writeInt64(28, session.endMs());
                 state.writeInt32(40, track.audio ? 1 : 2);
             }));
+            if (session.initialized()) {
+                out.writeByteArray(2, format);
+            }
+            if (session.lastSegment() > 0) {
+                out.writeByteArray(3, encode(range -> {
+                    range.writeByteArray(1, format);
+                    range.writeInt64(2, 0);
+                    range.writeInt64(3, session.endMs());
+                    range.writeInt32(4, 1);
+                    range.writeInt32(5, session.lastSegment());
+                    range.writeByteArray(6, encode(time -> {
+                        time.writeInt64(1, 0);
+                        time.writeInt64(2, session.endMs());
+                        time.writeInt32(3, 1000);
+                    }));
+                }));
+            }
             out.writeByteArray(5, config);
             out.writeByteArray(track.audio ? 16 : 17, format);
             out.writeByteArray(19, encode(context -> {
                 context.writeByteArray(1, client);
                 context.writeByteArray(2, token);
+                if (session.cookie() != null) {
+                    context.writeByteArray(3, session.cookie());
+                }
             }));
         });
     }

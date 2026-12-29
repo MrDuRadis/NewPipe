@@ -14,6 +14,8 @@ import com.google.android.exoplayer2.upstream.BaseDataSource;
 import com.google.android.exoplayer2.upstream.DataSpec;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.Call;
@@ -26,7 +28,7 @@ import okhttp3.Response;
 import okio.BufferedSink;
 
 /**
- * One initial WEB exchange. EOF means the response ended, not that playback is complete.
+ * Sequential WEB delivery for a single on-demand track, starting at segment one.
  * Keep this source out of progressive playback and persistent caches.
  */
 public final class SabrDataSource extends BaseDataSource {
@@ -41,7 +43,12 @@ public final class SabrDataSource extends BaseDataSource {
 
     private final SabrTrack track;
     private final Call.Factory calls;
-    private final Request request;
+    private final HttpUrl endpoint;
+    private final byte[] config;
+    private final byte[] token;
+    private SabrSession session;
+    private long requestNumber;
+    private volatile CountDownLatch cancelled;
     @Nullable private volatile Call pending;
     @Nullable private Response response;
     @Nullable private UmpTrackReader reader;
@@ -63,15 +70,56 @@ public final class SabrDataSource extends BaseDataSource {
                 || !url.host().endsWith(".googlevideo.com")
                 || !url.encodedPath().equals("/videoplayback")
                 || !url.username().isEmpty() || !url.password().isEmpty()
-                || url.fragment() != null || url.queryParameter("pot") != null) {
+                || url.fragment() != null || url.queryParameterNames().contains("pot")) {
             throw new IOException("Invalid SABR destination");
         }
-        request = new Request.Builder()
+        this.endpoint = url;
+        this.config = config.clone();
+        this.token = token.clone();
+    }
+
+    private void exchange() throws IOException {
+        final HttpUrl url = endpoint.newBuilder()
+                .setQueryParameter("rn", Long.toString(requestNumber))
+                .build();
+        final Request request = new Request.Builder()
                 .url(url)
                 .header("Accept", UMP)
                 .header("Accept-Encoding", "identity")
-                .post(new SessionBody(SabrWire.initialRequest(track, config, token)))
+                .post(new SessionBody(SabrWire.request(track, config, token, session)))
                 .build();
+        final Call call = calls.newCall(request);
+        pending = call;
+        checkCancelled();
+        response = call.execute();
+        checkCancelled();
+        if (response.code() != 200) {
+            throw new IOException("SABR HTTP " + response.code());
+        }
+        final MediaType type = response.body().contentType();
+        if (type == null || !UMP.equalsIgnoreCase(type.type() + "/" + type.subtype())) {
+            throw new IOException("Unexpected SABR response type");
+        }
+        reader = new UmpTrackReader(response.body().byteStream(), track, session);
+        requestNumber++;
+    }
+
+    private void checkCancelled() throws InterruptedIOException {
+        if (cancelled.getCount() == 0 || Thread.currentThread().isInterrupted()) {
+            throw new InterruptedIOException("SABR request cancelled");
+        }
+    }
+
+    private void nextResponse() throws IOException {
+        closeResponse();
+        try {
+            cancelled.await(session.delayMs(), TimeUnit.MILLISECONDS);
+        } catch (final InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("Interrupted during SABR backoff");
+        }
+        checkCancelled();
+        exchange();
     }
 
     // Prevent automatic replay of the session body on a follow-up request.
@@ -105,25 +153,18 @@ public final class SabrDataSource extends BaseDataSource {
 
     @Override
     public long open(@NonNull final DataSpec spec) throws IOException {
-        if (pending != null || !TRACK_URI.equals(spec.uri.toString()) || spec.position != 0
+        if (session != null || !TRACK_URI.equals(spec.uri.toString()) || spec.position != 0
                 || spec.length != C.LENGTH_UNSET || spec.httpBody != null
                 || spec.httpMethod != DataSpec.HTTP_METHOD_GET
                 || !spec.httpRequestHeaders.isEmpty()) {
             throw new IOException("Expected an unbounded SABR track request");
         }
+        cancelled = new CountDownLatch(1);
+        session = new SabrSession(track);
+        requestNumber = 0;
         transferInitializing(spec);
-        final Call call = calls.newCall(request);
-        pending = call;
         try {
-            response = call.execute();
-            if (response.code() != 200) {
-                throw new IOException("SABR HTTP " + response.code());
-            }
-            final MediaType type = response.body().contentType();
-            if (type == null || !UMP.equalsIgnoreCase(type.type() + "/" + type.subtype())) {
-                throw new IOException("Unexpected SABR response type");
-            }
-            reader = new UmpTrackReader(response.body().byteStream(), track);
+            exchange();
             uri = spec.uri;
             transferStarted(spec);
             return C.LENGTH_UNSET;
@@ -139,11 +180,22 @@ public final class SabrDataSource extends BaseDataSource {
         if (reader == null) {
             throw new IOException("SABR source is not open");
         }
-        final int count = reader.read(buffer, offset, length);
-        if (count > 0) {
-            bytesTransferred(count);
+        try {
+            while (true) {
+                checkCancelled();
+                final int count = reader.read(buffer, offset, length);
+                if (count > 0) {
+                    bytesTransferred(count);
+                }
+                if (count != C.RESULT_END_OF_INPUT || session.complete()) {
+                    return count;
+                }
+                nextResponse();
+            }
+        } catch (final IOException | RuntimeException error) {
+            close();
+            throw error;
         }
-        return count;
     }
 
     @Override
@@ -154,20 +206,29 @@ public final class SabrDataSource extends BaseDataSource {
 
     /** Interrupt a blocked HTTP exchange from another thread. */
     public void cancel() {
+        final CountDownLatch latch = cancelled;
+        if (latch != null) {
+            latch.countDown();
+        }
         final Call call = pending;
         if (call != null) {
             call.cancel();
         }
     }
 
-    @Override
-    public void close() {
+    private void closeResponse() {
         if (response != null) {
             response.close();
             response = null;
         }
         pending = null;
         reader = null;
+    }
+
+    @Override
+    public void close() {
+        closeResponse();
+        session = null;
         if (uri != null) {
             uri = null;
             transferEnded();
