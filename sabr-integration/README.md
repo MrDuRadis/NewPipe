@@ -8,7 +8,7 @@ name for serialized download metadata. Its license and author credits are retain
 
 Check out the Android fork and the extractor fork in sibling directories named
 `NewPipe` and `NewPipeExtractor`. Use extractor revision
-`edc7ec11f2f28cb0995f5a1ea99df39f9a1132e3`. With JDK 21, the JDK 17 toolchain and
+`33076c944f72232adcabad780c44c40faf4e3bd7`. With JDK 21, the JDK 17 toolchain and
 Android SDK 37 available, run these commands from `NewPipe`.
 
 ```sh

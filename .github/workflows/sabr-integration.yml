@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: MrDuRadis/NewPipeExtractor
-          ref: edc7ec11f2f28cb0995f5a1ea99df39f9a1132e3
+          ref: 33076c944f72232adcabad780c44c40faf4e3bd7
           path: NewPipeExtractor
           persist-credentials: false
       - uses: gradle/actions/wrapper-validation@v6
