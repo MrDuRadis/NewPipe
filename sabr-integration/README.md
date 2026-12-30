@@ -248,3 +248,19 @@ diagnostic only: it is not permission to retry without valid attestation.
 A supported way to satisfy the requirement with this native source is
 still outstanding. Keep WEB SABR experimental until long playback under
 confirmed protection is validated.
+
+
+## Proof propagation regression
+
+The cross-fork test now uses deliberately distinct synthetic player and
+streaming proofs and follows the actual extractor manifest through a
+server-directed control wait, a complete provisional response and a
+terminal attestation requirement. It decodes the captured synthetic
+protobuf bodies independently of the request encoder to check that the
+provider-issued streaming proof is unchanged across continuation requests,
+the player-request proof stays in its intended request, and the cookie and
+opaque session context are preserved. An extra request after status 3
+fails the fixture. The test does not generate, authenticate or replay real
+proofs, and cannot determine whether a live server accepts a proof.
+The owner chose to retain the native SABR player; an embedded official
+player is not within the scope of this experiment.
