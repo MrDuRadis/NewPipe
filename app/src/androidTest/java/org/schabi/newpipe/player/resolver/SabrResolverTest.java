@@ -220,7 +220,7 @@ public final class SabrResolverTest {
     @Test
     public void describesPreparationFailureBeforeAnyMediaRequest() {
         final var report = new WebSabrSession.Report(WebSabrSession.Status.URL_PREPARATION_FAILED,
-                WebSabrSession.Preparation.PLAYER_ERROR, 731, 16);
+                WebSabrSession.Preparation.PLAYER_FUNCTION_EXECUTION, 731, 16);
         final var info = new StreamInfo(YouTube.getServiceId(), URL, URL, StreamType.VIDEO_STREAM,
                 "abcdefghijk", "Fixture", 0) {
             @Override
@@ -237,7 +237,8 @@ public final class SabrResolverTest {
         final String text = SabrPlayback.report(context, log);
         assertTrue(text.contains("fallback=sabr_web_url_preparation_failed"));
         assertTrue(text.contains("selected=direct initial=direct requests=0 denied403=0"));
-        assertTrue(text.contains("extractor WEB webMs=731 preparation=PLAYER_ERROR prepareMs=16"));
+        assertTrue(text.contains("extractor WEB webMs=731 "
+                + "preparation=PLAYER_FUNCTION_EXECUTION prepareMs=16"));
         assertTrue(text.contains("DIRECT_OPTIONS audio=0 muxed=1 videoOnly=0"));
         assertTrue(text.contains("DIRECT_RESOLVE"));
         assertTrue(text.contains("bufferedMs=12000 playWhenReady=true playing=true loading=false"));
