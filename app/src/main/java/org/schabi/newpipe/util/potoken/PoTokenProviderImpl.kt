@@ -6,6 +6,7 @@ import android.util.Log
 import org.schabi.newpipe.App
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.services.youtube.InnertubeClientRequestInfo
+import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics
 import org.schabi.newpipe.extractor.services.youtube.PoTokenProvider
 import org.schabi.newpipe.extractor.services.youtube.PoTokenResult
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
@@ -20,6 +21,7 @@ object PoTokenProviderImpl : PoTokenProvider {
     private var webPoTokenVisitorData: String? = null
     private var webPoTokenStreamingPot: String? = null
     private var webPoTokenGenerator: PoTokenGenerator? = null
+    private var webPoTokenGeneratedNanos: Long? = null
 
     override fun getWebClientPoToken(videoId: String): PoTokenResult? {
         if (!webViewSupported || webViewBadImpl) {
@@ -32,7 +34,7 @@ object PoTokenProviderImpl : PoTokenProvider {
             // RxJava's Single wraps exceptions into RuntimeErrors, so we need to unwrap them here
             when (val cause = e.cause) {
                 is BadWebViewException -> {
-                    Log.e(TAG, "Could not obtain poToken because WebView is broken", e)
+                    Log.e(TAG, "Could not obtain poToken because WebView is broken")
                     webViewBadImpl = true
                     return null
                 }
@@ -50,15 +52,22 @@ object PoTokenProviderImpl : PoTokenProvider {
      * [PoTokenGenerator.generatePoToken] was called
      */
     private fun getWebClientPoToken(videoId: String, forceRecreate: Boolean): PoTokenResult {
-        // just a helper class since Kotlin does not have builtin support for 4-tuples
-        data class Quadruple<T1, T2, T3, T4>(val t1: T1, val t2: T2, val t3: T3, val t4: T4)
+        // Keep the observations with the exact generator and streaming proof under the lock.
+        data class ProviderSnapshot(
+            val generator: PoTokenGenerator,
+            val visitorData: String,
+            val streamingPot: String,
+            val recreated: Boolean,
+            val diagnostics: PoTokenDiagnostics?
+        )
 
-        val (poTokenGenerator, visitorData, streamingPot, hasBeenRecreated) =
+        val (poTokenGenerator, visitorData, streamingPot, hasBeenRecreated, diagnostics) =
             synchronized(WebPoTokenGenLock) {
                 val shouldRecreate = webPoTokenGenerator == null || forceRecreate ||
                     webPoTokenGenerator!!.isExpired()
 
                 if (shouldRecreate) {
+                    webPoTokenGeneratedNanos = null
                     val innertubeClientRequestInfo = InnertubeClientRequestInfo.ofWebClient()
                     innertubeClientRequestInfo.clientInfo.clientVersion =
                         YoutubeParsingHelper.getClientVersion()
@@ -83,13 +92,23 @@ object PoTokenProviderImpl : PoTokenProvider {
                     // any other (player) tokens.
                     webPoTokenStreamingPot = webPoTokenGenerator!!
                         .generatePoToken(webPoTokenVisitorData!!).blockingGet()
+                    webPoTokenGeneratedNanos = System.nanoTime()
                 }
 
-                return@synchronized Quadruple(
+                val origin = when {
+                    forceRecreate -> PoTokenDiagnostics.Origin.RECOVERED
+                    shouldRecreate -> PoTokenDiagnostics.Origin.FRESH
+                    else -> PoTokenDiagnostics.Origin.REUSED
+                }
+                val proofDiagnostics = webPoTokenGeneratedNanos?.let {
+                    PoTokenDiagnostics(origin, it, webPoTokenGenerator!!.localExpiryEpochMs())
+                }
+                return@synchronized ProviderSnapshot(
                     webPoTokenGenerator!!,
                     webPoTokenVisitorData!!,
                     webPoTokenStreamingPot!!,
-                    shouldRecreate
+                    shouldRecreate,
+                    proofDiagnostics
                 )
             }
 
@@ -107,11 +126,11 @@ object PoTokenProviderImpl : PoTokenProvider {
                 // retry, this time recreating the [webPoTokenGenerator] from scratch;
                 // this might happen for example if NewPipe goes in the background and the WebView
                 // content is lost
-                Log.e(TAG, "Failed to obtain poToken, retrying", throwable)
+                Log.e(TAG, "Failed to obtain poToken, retrying")
                 return getWebClientPoToken(videoId = videoId, forceRecreate = true)
             }
         }
 
-        return PoTokenResult(visitorData, playerPot, streamingPot)
+        return PoTokenResult(visitorData, playerPot, streamingPot, diagnostics)
     }
 }

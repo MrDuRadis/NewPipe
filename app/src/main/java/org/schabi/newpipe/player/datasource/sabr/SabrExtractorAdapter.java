@@ -188,9 +188,11 @@ public final class SabrExtractorAdapter {
                 data.getClientId(), data.getClientVersion());
         final byte[] config = decode(data.getUstreamerConfig());
         final byte[] token = decode(stream.getPoToken());
-        return testCalls == null
+        final SabrDataSource source = testCalls == null
                 ? new SabrDataSource(uri.getUri(), track, config, token)
                 : new SabrDataSource(uri.getUri(), track, config, token, testCalls);
+        source.attachProofDiagnostics(data.getProofDiagnostics());
+        return source;
     }
 
     private static boolean member(final List<?> candidates,
