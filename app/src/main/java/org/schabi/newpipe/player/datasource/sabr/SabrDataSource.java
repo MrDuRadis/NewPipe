@@ -181,6 +181,10 @@ public final class SabrDataSource extends BaseDataSource {
             return opening != null && opening == candidate;
         }
 
+        public boolean alreadyRecovered() {
+            return opening != null && opening.fallback() != 0;
+        }
+
         @Nullable
         public static ForbiddenException find(final Throwable error) {
             Throwable cause = error;

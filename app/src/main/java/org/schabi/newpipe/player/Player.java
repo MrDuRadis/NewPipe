@@ -1585,7 +1585,8 @@ public final class Player implements PlaybackListener, Listener {
             cause = cause.getCause();
         }
         final var denied = SabrDataSource.ForbiddenException.find(error);
-        if (denied != null && recoverSabrStartup(denied)) {
+        // Both tracks may report the same denial while the direct source is loading.
+        if (denied != null && (denied.alreadyRecovered() || recoverSabrStartup(denied))) {
             return;
         }
         Log.e(TAG, "ExoPlayer - onPlayerError() called with:", error);
