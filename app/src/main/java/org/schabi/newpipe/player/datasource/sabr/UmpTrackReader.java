@@ -39,7 +39,8 @@ final class UmpTrackReader {
 
     enum Outcome {
         OPEN, COMPLETE, CONTROL_WAIT, CONTROL_ERROR, EMPTY, NO_SELECTED_HEADER,
-        MISSING_END, TRUNCATED, INTERRUPTED_IO, IO_ERROR, PROTECTION_UNCONFIRMED
+        MISSING_END, TRUNCATED, INTERRUPTED_IO, IO_ERROR, PROTECTION_UNCONFIRMED,
+        COMPLETE_PENDING, PROTECTION_PENDING_WAIT, PROTECTION_PENDING_NO_COMPLETE_MEDIA
     }
 
     /** Clean response boundary reached without a complete selected segment. */
@@ -55,7 +56,7 @@ final class UmpTrackReader {
         }
     }
 
-    /** Unconfirmed protection is a terminal response, not a network retry. */
+    /** An explicit refusal or stalled pending response is terminal, not a network retry. */
     static final class ProtectionException extends IOException {
         ProtectionException(final IOException cause) {
             super("SABR stream protection not confirmed", cause);
@@ -75,6 +76,8 @@ final class UmpTrackReader {
     private boolean completed;
     private boolean ended;
     private boolean unknownPart;
+    private boolean playbackStartPolicy;
+    private boolean protectionPending;
     private Outcome outcome = Outcome.OPEN;
     private long declaredPayloadBytes;
     private long mediaBytes;
@@ -93,6 +96,7 @@ final class UmpTrackReader {
 
     UmpTrackReader(final InputStream source, final SabrTrack track, final SabrSession session) {
         this.session = session;
+        this.protectionPending = session != null && session.protectionPending();
         this.input = new DataInputStream(source);
         this.track = track;
     }
@@ -144,18 +148,25 @@ final class UmpTrackReader {
                     && selectedHeaders == 0 && otherHeaders == 0
                     && session.hasControlWait()) {
                 try {
-                    if (unknownPart) {
+                    if (unknownPart || (playbackStartPolicy && !protectionPending)) {
                         throw new IOException("Unknown part in SABR control response");
                     }
                     session.controlWait();
                 } catch (final IOException error) {
                     throw controlError(error);
                 }
-                outcome = Outcome.CONTROL_WAIT;
+                outcome = protectionPending ? Outcome.PROTECTION_PENDING_WAIT
+                        : Outcome.CONTROL_WAIT;
                 ended = true;
                 return;
             }
             if (current != -1 || !completed) {
+                if (protectionPending) {
+                    // A pending response alone grants no permission to replay or renew.
+                    outcome = Outcome.PROTECTION_PENDING_NO_COMPLETE_MEDIA;
+                    throw new ProtectionException(
+                            new IOException("SABR pending without a complete track or wait"));
+                }
                 if (parts == 0) {
                     outcome = Outcome.EMPTY;
                 } else if (selectedHeaders == 0) {
@@ -165,7 +176,7 @@ final class UmpTrackReader {
                 }
                 throw new IncompleteTrackException();
             }
-            outcome = Outcome.COMPLETE;
+            outcome = protectionPending ? Outcome.COMPLETE_PENDING : Outcome.COMPLETE;
             ended = true;
             return;
         }
@@ -226,7 +237,7 @@ final class UmpTrackReader {
                 break;
             case PLAYBACK_START_POLICY:
                 // Diagnostic only; this does not implement a new playback policy.
-                unknownPart = true;
+                playbackStartPolicy = true;
                 readControl(type, length);
                 break;
             case SNACKBAR:
@@ -260,7 +271,13 @@ final class UmpTrackReader {
             final byte[] payload = metadata(length);
             // Keep the summary independently of the bounded general control sample.
             protection = UmpControlDiagnostics.describe(PROTECTION, payload);
-            SabrWire.checkProtection(payload);
+            // The server can provisionally supply complete segments while attestation is
+            // pending. Parse only the data actually offered; do not treat pending as confirmed.
+            protectionPending = SabrWire.protectionStatus(payload)
+                    == SabrWire.ProtectionStatus.PENDING;
+            if (session != null) {
+                session.protectionPending(protectionPending);
+            }
         } catch (final InterruptedIOException cancelled) {
             throw cancelled;
         } catch (final IOException error) {
@@ -378,7 +395,7 @@ final class UmpTrackReader {
                 + " itagSample="
                 + sample(headerSample, selectedHeaders + otherHeaders > LOG_HEADERS)
                 + " controls=" + sample(controlSample, controlParts > LOG_CONTROLS)
-                + " protection=" + protection;
+                + " protection=" + protection + " protectionPending=" + protectionPending;
     }
 
     private static String sample(final StringBuilder values, final boolean omitted) {
