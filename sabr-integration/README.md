@@ -186,3 +186,20 @@ identifier, or unknown field is never included. Malformed ignored controls
 are recorded as INVALID_METADATA without changing playback behavior.
 These diagnostics do not implement context exchange, replay the request, or
 infer the meaning of the snackbar identifier.
+
+
+## Honoring a server control wait
+
+Build 27a1 received HTTP 200 on both tracks with no media, a context
+update and a request policy specifying a 4800 ms delay. A clean
+control-only response with an explicit positive backoff is now classified
+as `CONTROL_WAIT`, not incomplete media. The next exchange uses the same
+session after the full server delay. The delay is cancellable; at most
+three consecutive control waits and 30 seconds in total are allowed
+without completed media. Session context values and cookies remain
+opaque, are sent only as directed, and are never logged. Unsupported
+context scopes, write policies or sending policies stop the source with
+`CONTROL_ERROR`; no media progress or access permission is fabricated.
+A successful session still requires actual media and player progress.
+The implementation does not render ads or implement ad playback;
+server requirements it cannot support remain terminal.

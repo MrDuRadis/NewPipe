@@ -236,6 +236,13 @@ public final class SabrDataSource extends BaseDataSource {
         }
     }
 
+    /** Stop rather than reset or replay an unsupported server control response. */
+    public static final class ControlFailure extends ResponseFailure {
+        ControlFailure(final Throwable cause) {
+            super("SABR control response cannot continue", null, 200, cause);
+        }
+    }
+
     /** A local expiry is distinct from a denial returned by the server. */
     public static final class ExpiredSessionException extends IOException {
         ExpiredSessionException() {
@@ -263,6 +270,9 @@ public final class SabrDataSource extends BaseDataSource {
         // Recheck after each server backoff and each seek, before creating the HTTP call.
         checkCancelled();
         if (active.expired()) {
+            if (session.waitingForProgress()) {
+                throw new ControlFailure(new ExpiredSessionException());
+            }
             if (renewal == null || active != this || track.lastModified <= 0) {
                 throw new ExpiredSessionException();
             }
@@ -304,6 +314,7 @@ public final class SabrDataSource extends BaseDataSource {
             record(SabrLog.Event.BAD_TYPE, requestNumber);
             throw new IOException("Unexpected SABR response type");
         }
+        session.beginResponse();
         reader = new UmpTrackReader(response.body().byteStream(), track, session);
         requestNumber++;
     }
@@ -464,6 +475,10 @@ public final class SabrDataSource extends BaseDataSource {
                 }
                 nextResponse();
             }
+        } catch (final UmpTrackReader.ControlException error) {
+            record(SabrLog.Event.READ_FAILED, requestNumber);
+            close();
+            throw new ControlFailure(error);
         } catch (final UmpTrackReader.IncompleteTrackException error) {
             // A clean EOF is not proof of successful media delivery. Do not replay this POST.
             final SabrLog opening = requestNumber == 1 && active == this && !firstBytes

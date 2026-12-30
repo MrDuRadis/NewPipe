@@ -255,6 +255,16 @@ final class SabrWire {
                 if (session.cookie() != null) {
                     context.writeByteArray(3, session.cookie());
                 }
+                for (final var entry : session.contexts().entrySet()) {
+                    if (entry.getValue().send) {
+                        context.writeByteArray(5, encode(item -> {
+                            item.writeInt32(1, entry.getKey());
+                            item.writeByteArray(2, entry.getValue().value);
+                        }));
+                    } else {
+                        context.writeInt32(6, entry.getKey());
+                    }
+                }
             }));
         });
     }

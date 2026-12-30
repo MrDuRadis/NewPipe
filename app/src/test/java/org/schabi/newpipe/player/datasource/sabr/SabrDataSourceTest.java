@@ -317,7 +317,9 @@ public final class SabrDataSourceTest {
 
     @Test
     public void reportsIncompleteOpeningResponseWithoutReplayingIt() throws IOException {
-        final Script script = new Script(bytes(57, 4, 8, 13, 16, 1, 67, 2, 8, 7, 35, 2, 32, 33));
+        final Script script = new Script(bytes(
+                57, 12, 8, 13, 16, 1, 26, 2, 77, 78, 32, 1, 40, 2,
+                67, 2, 8, 7, 35, 2, 32, 0));
         final var log = new SabrLog(null, true);
         final var source = source(script);
         source.attachLog(log);
@@ -331,12 +333,107 @@ public final class SabrDataSourceTest {
         assertEquals(1, script.requests.size());
         final String report = log.snapshot();
         assertTrue(report.contains("audio UMP_RESPONSE rn=0 outcome=NO_SELECTED_HEADER"));
-        assertTrue(report.contains("parts=3 declaredPayloadBytes=8 mediaBytes=0"));
-        assertTrue(report.contains("partSample=57:4,67:2,35:2"));
+        assertTrue(report.contains("parts=3 declaredPayloadBytes=16 mediaBytes=0"));
+        assertTrue(report.contains("partSample=57:12,67:2,35:2"));
         assertTrue(report.contains("CONTEXT_UPDATE(type=13 scope=1"));
         assertTrue(report.contains("SNACKBAR(id=7)"));
-        assertTrue(report.contains("backoffMs=33"));
+        assertTrue(report.contains("backoffMs=0"));
         assertTrue(report.contains("requests=1 denied403=0"));
+    }
+
+    private static byte[] messageField(final byte[] message, final int field)
+            throws IOException {
+        final CodedInputStream input = CodedInputStream.newInstance(message);
+        while (!input.isAtEnd()) {
+            final int tag = input.readTag();
+            if (tag == (field << 3 | 2)) {
+                return input.readByteArray();
+            }
+            SabrWire.skip(input, tag);
+        }
+        throw new AssertionError("Missing fixture field " + field);
+    }
+
+    @Test
+    public void obeysControlWaitAndRetainsOpaqueSessionContext() throws IOException {
+        final byte[] controls = bytes(
+                57, 12, 8, 13, 16, 1, 26, 2, 77, 78, 32, 1, 40, 2,
+                67, 2, 8, 7, 35, 5, 32, 20, 58, 1, 55);
+        final var script = new Script(controls, join(initial(1), segment(1, 0, 12)));
+        final var log = new SabrLog(null, true);
+        final var source = source(script);
+        source.attachLog(log);
+        source.open(spec());
+        final long start = System.nanoTime();
+        assertArrayEquals(bytes(11, 12), drain(source));
+        assertTrue(System.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(20));
+        assertEquals(2, script.requests.size());
+        assertEquals(ENDPOINT + "&rn=1", script.requests.get(1).url().toString());
+        final byte[] context = messageField(script.body(1), 19);
+        assertArrayEquals(bytes(55), messageField(context, 3));
+        assertArrayEquals(bytes(8, 13, 18, 2, 77, 78), messageField(context, 5));
+        source.close();
+        assertTrue(log.snapshot().contains("outcome=CONTROL_WAIT"));
+        assertTrue(log.snapshot().contains("SESSION_DELAY_MS 20"));
+        assertTrue(log.snapshot().contains("outcome=COMPLETE"));
+    }
+
+    @Test
+    public void limitsControlOnlyResponsesWithoutStartupFallback() throws IOException {
+        final byte[] wait = bytes(35, 2, 32, 1);
+        final var script = new Script(wait, wait, wait, wait);
+        final var log = new SabrLog(null, true);
+        final var source = source(script);
+        source.attachLog(log);
+        source.open(spec());
+        final var failure = assertThrows(SabrDataSource.ControlFailure.class,
+                () -> drain(source));
+        assertFalse(failure.isOpeningOf(log));
+        assertEquals(4, script.requests.size());
+        assertNull(source.getUri());
+        assertTrue(log.snapshot().contains("outcome=CONTROL_ERROR"));
+    }
+
+    @Test
+    public void rejectsUnsupportedControlRatherThanReplaying() throws IOException {
+        final var script = new Script(bytes(59, 0, 35, 2, 32, 1));
+        final var log = new SabrLog(null, true);
+        final var source = source(script);
+        source.attachLog(log);
+        source.open(spec());
+        final var failure = assertThrows(SabrDataSource.ControlFailure.class,
+                () -> drain(source));
+        assertFalse(failure.isOpeningOf(log));
+        assertEquals(1, script.requests.size());
+        assertTrue(log.snapshot().contains("outcome=CONTROL_ERROR"));
+    }
+
+    @Test
+    public void cancellationInterruptsControlWait() throws Exception {
+        final var script = new Script(bytes(35, 3, 32, 192, 37));
+        final var log = new SabrLog(null, true);
+        final var source = source(script);
+        source.attachLog(log);
+        source.open(spec());
+        final var executor = Executors.newSingleThreadExecutor();
+        try {
+            final Future<?> pendingRead = executor.submit(() -> {
+                assertThrows(InterruptedIOException.class, () -> drain(source));
+            });
+            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (!log.snapshot().contains("SESSION_DELAY_MS 4800")
+                    && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            assertTrue(log.snapshot().contains("SESSION_DELAY_MS 4800"));
+            source.cancel();
+            pendingRead.get(1, TimeUnit.SECONDS);
+            assertEquals(1, script.requests.size());
+            assertNull(source.getUri());
+        } finally {
+            source.cancel();
+            executor.shutdownNow();
+        }
     }
 
     @Test
