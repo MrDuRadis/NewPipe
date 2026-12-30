@@ -3,6 +3,7 @@ package org.schabi.newpipe.util.potoken
 import android.content.Context
 import io.reactivex.rxjava3.core.Single
 import java.io.Closeable
+import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics.WebViewIntegrityConfig
 
 /**
  * This interface was created to allow for multiple methods to generate poTokens in the future (e.g.
@@ -24,6 +25,9 @@ interface PoTokenGenerator : Closeable {
 
     /** Local safety-margin deadline for diagnostics only, if known. */
     fun localExpiryEpochMs(): Long? = null
+
+    /** Read-only WebView configuration, if measured by this generator. */
+    fun webViewIntegrityConfig(): WebViewIntegrityConfig = WebViewIntegrityConfig.NOT_MEASURED
 
     interface Factory {
         /**

@@ -153,12 +153,13 @@ public final class SabrLog {
 
     private static String proof(@Nullable final PoTokenDiagnostics diagnostics) {
         if (diagnostics == null) {
-            return " proofOrigin=UNKNOWN";
+            return " proofOrigin=UNKNOWN webViewIntegrityConfig=NOT_MEASURED";
         }
         final var value = diagnostics.snapshot();
         return " proofOrigin=" + value.origin() + " proofAgeMs=" + value.ageMs()
                 + " proofLocalRemainingMs=" + value.localRemainingMs()
-                + " proofKind=WEB_STREAMING_URL";
+                + " proofKind=WEB_STREAMING_URL"
+                + " webViewIntegrityConfig=" + value.webViewIntegrityConfig();
     }
 
     void failed(final boolean audio, final long number, final long waitMs, final Failure kind) {

@@ -101,7 +101,12 @@ object PoTokenProviderImpl : PoTokenProvider {
                     else -> PoTokenDiagnostics.Origin.REUSED
                 }
                 val proofDiagnostics = webPoTokenGeneratedNanos?.let {
-                    PoTokenDiagnostics(origin, it, webPoTokenGenerator!!.localExpiryEpochMs())
+                    PoTokenDiagnostics(
+                        origin,
+                        it,
+                        webPoTokenGenerator!!.localExpiryEpochMs(),
+                        webPoTokenGenerator!!.webViewIntegrityConfig()
+                    )
                 }
                 return@synchronized ProviderSnapshot(
                     webPoTokenGenerator!!,

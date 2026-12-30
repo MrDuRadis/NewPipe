@@ -65,7 +65,8 @@ public final class SabrExtractorAdapterTest {
         YoutubeStreamExtractor.setPoTokenProvider(id ->
                 new PoTokenResult("fixture-visitor", "fixture-player", "-g==",
                         new PoTokenDiagnostics(PoTokenDiagnostics.Origin.FRESH,
-                                System.nanoTime(), System.currentTimeMillis() + 600000)));
+                                System.nanoTime(), System.currentTimeMillis() + 600000,
+                                PoTokenDiagnostics.WebViewIntegrityConfig.DEFAULT_ENABLED)));
         NewPipe.init(new Downloader() {
             @Override
             public Response execute(final Request request) {
@@ -312,9 +313,11 @@ public final class SabrExtractorAdapterTest {
         assertTrue(report.contains("outcome=ATTESTATION_REQUIRED"));
         assertTrue(report.lines().anyMatch(line -> line.contains("outcome=ATTESTATION_REQUIRED")
                 && line.contains("proofOrigin=FRESH") && line.contains("proofAgeMs=")
-                && line.contains("proofLocalRemainingMs=")));
+                && line.contains("proofLocalRemainingMs=")
+                && line.contains("webViewIntegrityConfig=DEFAULT_ENABLED")));
         assertTrue(report.lines().anyMatch(line -> line.contains("REQUEST 0")
-                && line.contains("proofKind=WEB_STREAMING_URL")));
+                && line.contains("proofKind=WEB_STREAMING_URL")
+                && line.contains("webViewIntegrityConfig=DEFAULT_ENABLED")));
         assertTrue(!report.contains("fixture-player") && !report.contains("-g==")
                 && !report.contains("fixture-visitor"));
     }
@@ -325,12 +328,17 @@ public final class SabrExtractorAdapterTest {
         YoutubeStreamExtractor.setPoTokenProvider(id ->
                 new PoTokenResult("fixture-visitor", "fixture-player", "-g==",
                         new PoTokenDiagnostics(PoTokenDiagnostics.Origin.REUSED,
-                                System.nanoTime(), null)));
+                                System.nanoTime(), null,
+                                PoTokenDiagnostics.WebViewIntegrityConfig.UNSUPPORTED)));
         final YoutubeSabrStream other = extract();
         assertEquals(PoTokenDiagnostics.Origin.FRESH,
                 initial.getSabrData().getProofDiagnostics().snapshot().origin());
         assertEquals(PoTokenDiagnostics.Origin.REUSED,
                 other.getSabrData().getProofDiagnostics().snapshot().origin());
+        assertEquals(PoTokenDiagnostics.WebViewIntegrityConfig.DEFAULT_ENABLED,
+                initial.getSabrData().getProofDiagnostics().snapshot().webViewIntegrityConfig());
+        assertEquals(PoTokenDiagnostics.WebViewIntegrityConfig.UNSUPPORTED,
+                other.getSabrData().getProofDiagnostics().snapshot().webViewIntegrityConfig());
     }
 
     @Test

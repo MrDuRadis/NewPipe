@@ -19,6 +19,7 @@ import io.reactivex.rxjava3.schedulers.Schedulers
 import java.time.Instant
 import org.schabi.newpipe.BuildConfig
 import org.schabi.newpipe.DownloaderImpl
+import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics.WebViewIntegrityConfig
 
 class PoTokenWebView private constructor(
     context: Context,
@@ -29,6 +30,7 @@ class PoTokenWebView private constructor(
     private val disposables = CompositeDisposable() // used only during initialization
     private val poTokenEmitters = mutableListOf<Pair<String, SingleEmitter<String>>>()
     private lateinit var expirationInstant: Instant
+    private val observedIntegrityConfig: WebViewIntegrityConfig
 
     //region Initialization
     init {
@@ -40,6 +42,7 @@ class PoTokenWebView private constructor(
         }
         webViewSettings.userAgentString = USER_AGENT
         webViewSettings.blockNetworkLoads = true // the WebView does not need internet access
+        observedIntegrityConfig = WebViewIntegrityProbe.read(webViewSettings)
 
         // so that we can run async functions and get back the result
         webView.addJavascriptInterface(this, JS_INTERFACE)
@@ -243,6 +246,8 @@ class PoTokenWebView private constructor(
     }
 
     override fun localExpiryEpochMs(): Long? = runCatching { expirationInstant.toEpochMilli() }.getOrNull()
+
+    override fun webViewIntegrityConfig(): WebViewIntegrityConfig = observedIntegrityConfig
     //endregion
 
     //region Handling multiple emitters
