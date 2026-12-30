@@ -245,8 +245,20 @@ public final class SabrDataSource extends BaseDataSource {
 
     /** A refused or stalled protection response must not trigger automatic recovery. */
     public static final class ProtectionFailure extends ResponseFailure {
+        private final boolean attestationRequired;
+
         ProtectionFailure(final Throwable cause) {
-            super("SABR stream protection not confirmed", null, 200, cause);
+            this(cause, false);
+        }
+
+        ProtectionFailure(final Throwable cause, final boolean attestationRequired) {
+            super(attestationRequired ? "SABR attestation required"
+                    : "SABR stream protection not confirmed", null, 200, cause);
+            this.attestationRequired = attestationRequired;
+        }
+
+        public boolean isAttestationRequired() {
+            return attestationRequired;
         }
     }
 
@@ -488,7 +500,7 @@ public final class SabrDataSource extends BaseDataSource {
         } catch (final UmpTrackReader.ProtectionException error) {
             record(SabrLog.Event.READ_FAILED, requestNumber);
             close();
-            throw new ProtectionFailure(error);
+            throw new ProtectionFailure(error, error.attestationRequired);
         } catch (final UmpTrackReader.ControlException error) {
             record(SabrLog.Event.READ_FAILED, requestNumber);
             close();

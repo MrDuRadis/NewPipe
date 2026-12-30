@@ -40,7 +40,8 @@ final class UmpTrackReader {
     enum Outcome {
         OPEN, COMPLETE, CONTROL_WAIT, CONTROL_ERROR, EMPTY, NO_SELECTED_HEADER,
         MISSING_END, TRUNCATED, INTERRUPTED_IO, IO_ERROR, PROTECTION_UNCONFIRMED,
-        COMPLETE_PENDING, PROTECTION_PENDING_WAIT, PROTECTION_PENDING_NO_COMPLETE_MEDIA
+        COMPLETE_PENDING, PROTECTION_PENDING_WAIT, PROTECTION_PENDING_NO_COMPLETE_MEDIA,
+        ATTESTATION_REQUIRED
     }
 
     /** Clean response boundary reached without a complete selected segment. */
@@ -58,8 +59,16 @@ final class UmpTrackReader {
 
     /** An explicit refusal or stalled pending response is terminal, not a network retry. */
     static final class ProtectionException extends IOException {
+        final boolean attestationRequired;
+
         ProtectionException(final IOException cause) {
-            super("SABR stream protection not confirmed", cause);
+            this(cause, false);
+        }
+
+        ProtectionException(final IOException cause, final boolean attestationRequired) {
+            super(attestationRequired ? "SABR attestation required"
+                    : "SABR stream protection not confirmed", cause);
+            this.attestationRequired = attestationRequired;
         }
     }
 
@@ -267,22 +276,27 @@ final class UmpTrackReader {
 
     private void readProtection(final int length) throws IOException {
         protection = "58:INVALID_METADATA";
+        final SabrWire.ProtectionStatus status;
         try {
             final byte[] payload = metadata(length);
             // Keep the summary independently of the bounded general control sample.
             protection = UmpControlDiagnostics.describe(PROTECTION, payload);
-            // The server can provisionally supply complete segments while attestation is
-            // pending. Parse only the data actually offered; do not treat pending as confirmed.
-            protectionPending = SabrWire.protectionStatus(payload)
-                    == SabrWire.ProtectionStatus.PENDING;
-            if (session != null) {
-                session.protectionPending(protectionPending);
-            }
+            status = SabrWire.protectionStatus(payload);
         } catch (final InterruptedIOException cancelled) {
             throw cancelled;
         } catch (final IOException error) {
             outcome = Outcome.PROTECTION_UNCONFIRMED;
             throw new ProtectionException(error);
+        }
+        if (status == SabrWire.ProtectionStatus.REQUIRED) {
+            outcome = Outcome.ATTESTATION_REQUIRED;
+            // A retry count is not permission to retry without satisfying the challenge.
+            throw new ProtectionException(null, true);
+        }
+        // Pending is not a confirmation. Parse only the media actually offered by the server.
+        protectionPending = status == SabrWire.ProtectionStatus.PENDING;
+        if (session != null) {
+            session.protectionPending(protectionPending);
         }
     }
 

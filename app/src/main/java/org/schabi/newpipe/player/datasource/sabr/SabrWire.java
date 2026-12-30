@@ -166,7 +166,7 @@ final class SabrWire {
     }
 
     enum ProtectionStatus {
-        CONFIRMED, PENDING
+        CONFIRMED, PENDING, REQUIRED
     }
 
     static ProtectionStatus protectionStatus(final byte[] bytes) throws IOException {
@@ -182,6 +182,7 @@ final class SabrWire {
                 status = switch (input.readInt32()) {
                     case 1 -> ProtectionStatus.CONFIRMED;
                     case 2 -> ProtectionStatus.PENDING;
+                    case 3 -> ProtectionStatus.REQUIRED;
                     default -> throw new IOException("SABR access not confirmed");
                 };
             } else {

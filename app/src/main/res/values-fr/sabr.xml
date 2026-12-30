@@ -45,4 +45,5 @@
     <string name="sabr_log_empty">Activez WEB SABR et rouvrez une vidéo.</string>
     <string name="sabr_web_no_player_context">SABR · Version du lecteur WEB absente</string>
     <string name="sabr_media_denied">SABR · HTTP 403 · Lecture directe</string>
+    <string name="sabr_attestation_required">YouTube exige une attestation du flux. Cette session SABR ne peut pas continuer. Vous pouvez ouvrir la vidéo dans YouTube ou dans votre navigateur.</string>
 </resources>

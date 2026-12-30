@@ -226,3 +226,25 @@ boundaries and cannot renew expired credentials. Status 3, unknown,
 duplicate or malformed statuses stop immediately without automatic retry,
 session renewal or direct-source recovery. No proof is fabricated and no
 status is rewritten. A 200 response alone is not proof of authorized media.
+
+
+## Device validation: attestation boundary
+
+A build 30a1 Android 17 / API 37 report verified native SABR playback without
+direct fallback. After the server's 4800 ms initial wait, both tracks
+returned complete media under status 2. First frame and playing occurred
+at approximately 5.44 s and 5.57 s from resolution. The video response
+then reached a confirmed segment boundary at 62095 ms. On request 5,
+the server sent status 3 with maxRetries=10 instead of media. Playback
+stopped at 61996 ms after buffered data drained.
+
+This validates the transport and parser for the observed provisional
+session, not durable stream attestation. Status 3 is now explicitly
+reported as `ATTESTATION_REQUIRED`, distinct from a malformed status;
+the user-facing error recommends the supported YouTube player/browser.
+No additional POST, credential renewal, or alternate track fallback
+is triggered for the affected track by that requirement. The numeric retry count is
+diagnostic only: it is not permission to retry without valid attestation.
+A supported way to satisfy the requirement with this native source is
+still outstanding. Keep WEB SABR experimental until long playback under
+confirmed protection is validated.
