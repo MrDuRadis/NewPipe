@@ -26,6 +26,7 @@
     <string name="sabr_web_no_endpoint">SABR · No SABR URL</string>
     <string name="sabr_web_no_config">SABR · No WEB playback config</string>
     <string name="sabr_web_no_formats">SABR · No WEB formats</string>
+    <string name="sabr_web_url_preparation_failed">SABR · Could not prepare the WEB media URL</string>
     <string name="sabr_web_invalid_endpoint">SABR · Invalid SABR URL</string>
     <string name="sabr_web_no_audio">SABR · No WEB audio tracks</string>
     <string name="sabr_web_format_error">SABR · WEB track parsing failed</string>
@@ -42,7 +43,7 @@
     <string name="sabr_reopen">SABR · Reopen the video</string>
     <string name="sabr_copy_log_key" translatable="false">sabr_copy_log</string>
     <string name="sabr_copy_log">Copy SABR log</string>
-    <string name="sabr_log_summary">Keeps the last 48 events per playback in memory while enabled. Copies the last active log without video IDs, links or tokens. Turn SABR off to clear.</string>
+    <string name="sabr_log_summary">Keeps up to 96 events in memory, including startup, request timings and playback errors. Copies the last active log without video IDs, links or tokens. Turn SABR off to clear.</string>
     <string name="sabr_log_empty">Enable WEB SABR and reopen a video first.</string>
     <string name="sabr_web_no_player_context">SABR · WEB player version missing</string>
     <string name="sabr_media_denied">SABR · HTTP 403 · Direct playback</string>

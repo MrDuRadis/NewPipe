@@ -8,7 +8,7 @@ name for serialized download metadata. Its license and author credits are retain
 
 Check out the Android fork and the extractor fork in sibling directories named
 `NewPipe` and `NewPipeExtractor`. Use extractor revision
-`33076c944f72232adcabad780c44c40faf4e3bd7`. With JDK 21, the JDK 17 toolchain and
+`d8bed419b507cec95d95b35e7aa0f8fa188bed05`. With JDK 21, the JDK 17 toolchain and
 Android SDK 37 available, run these commands from `NewPipe`.
 
 ```sh
@@ -60,14 +60,25 @@ player has already closed, use **Settings → Video and audio → Copy SABR log*
 in the same process. Paste the text into a message, review it and decide
 whether to send it. No upload is performed. No ADB or system log is needed.
 
-The header gives the preview number, Android API level, extractor outcome
-and selection. Times are milliseconds since resolution began. Each track
-reports its open position, request number, media HTTP status, first byte count
-and any failure stage. The player records position, state, first frame and
-numeric errors. A WEB extraction HTTP error is separate from a media HTTP
-status. A request followed by no HTTP event can still be in flight.
+Log v2 keeps the initial and current selection, total SABR requests and media
+403 count. It measures time from source resolution, excluding the earlier
+extractor request. `URL_PREPARED` means the existing player manager updated
+the WEB endpoint. `AVAILABLE` means no change was required. If preparation
+fails, `URL_PREPARATION_FAILED` preserves direct streams without sending the
+raw WEB endpoint to the player. None of these statuses proves media delivery.
 
-Each playback keeps up to 48 events in memory. A preloaded item has its own
+Each track logs its format number, media position and last segment when
+requesting data. `headersMs` measures the wait for response headers, including
+connection setup. `type` is a fixed category. `declaredBytes=-1` means no
+known length. `TRACK_BYTES` counts media bytes returned to the player for a
+response when it closes. Error bodies are never read for diagnostics.
+`CALL_FAILED` contains a category only. Requests can still be in flight.
+After a startup 403, look for direct track counts, `DIRECT_FALLBACK`,
+`DIRECT_RESOLVE` and a subsequent first frame. A first frame on the direct
+source does not demonstrate SABR delivery.
+
+The log retains the first 20 events and the latest 76 events in memory.
+An omission marker separates them if the log overflowed. A preloaded item has its own
 log. Turning off WEB SABR invalidates previous reports. Closing the process
 loses them. Clipboard copies are independent. The report excludes video IDs,
 titles, URLs, credentials, raw exceptions, payloads and wall-clock timestamps.

@@ -47,7 +47,7 @@ public final class SabrPlayback {
         final String build = suffix.matches("b[0-9]+a[0-9]+") ? suffix : "local";
         final String reason = log.fallback() == 0 ? "none"
                 : context.getResources().getResourceEntryName(log.fallback());
-        return "NewPipe SABR log v1 build=" + build + " api=" + Build.VERSION.SDK_INT
+        return "NewPipe SABR log v2 build=" + build + " api=" + Build.VERSION.SDK_INT
                 + " fallback=" + reason + "\n" + log.snapshot();
     }
 
@@ -73,10 +73,14 @@ public final class SabrPlayback {
                 return false;
             }
             final var catalog = StreamCatalog.direct(tag.getMaybeStreamInfo().get());
+            log.sources(catalog.getAudioStreams().size(), catalog.getVideoStreams().size(),
+                    catalog.getVideoOnlyStreams().size());
             if (catalog.getAudioStreams().isEmpty() && catalog.getVideoStreams().isEmpty()) {
+                log.player(SabrLog.Event.RECOVERY_UNAVAILABLE, positionMs, 403);
                 return false;
             }
             if (!log.useDirectOnStartup(R.string.sabr_media_denied, positionMs)) {
+                log.player(SabrLog.Event.RECOVERY_TOO_LATE, positionMs, 403);
                 return false;
             }
             direct.put(item, log);
@@ -97,6 +101,7 @@ public final class SabrPlayback {
         @Nullable final SabrLog log;
 
         static Selection direct(final SabrLog log) {
+            log.player(SabrLog.Event.DIRECT_RESOLVE, -1, 0);
             return new Selection(null, R.string.sabr_media_denied, log);
         }
 
@@ -144,7 +149,8 @@ public final class SabrPlayback {
             case INVALID_ENDPOINT -> R.string.sabr_web_invalid_endpoint;
             case NO_AUDIO -> R.string.sabr_web_no_audio;
             case FORMAT_ERROR -> R.string.sabr_web_format_error;
-            case AVAILABLE -> R.string.sabr_web_available;
+            case AVAILABLE, URL_PREPARED -> R.string.sabr_web_available;
+            case URL_PREPARATION_FAILED -> R.string.sabr_web_url_preparation_failed;
             case NOT_REQUESTED -> R.string.sabr_web_not_requested;
             case EXPIRED -> R.string.sabr_expired;
         };

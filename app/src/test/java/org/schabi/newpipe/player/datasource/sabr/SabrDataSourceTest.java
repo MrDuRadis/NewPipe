@@ -304,8 +304,33 @@ public final class SabrDataSourceTest {
         assertTrue(!denied.isOpeningOf(new SabrLog(null, true)));
         assertNull(source.getUri());
         assertEquals(1, script.requests.size());
-        assertTrue(log.snapshot().contains("audio HTTP 403"));
+        final String report = log.snapshot();
+        assertTrue(report.contains("requests=1 denied403=1"));
+        assertTrue(report.contains("audio REQUEST 0 itag=42 endMs=0 lastSegment=0"));
+        assertTrue(report.contains("audio HTTP 403 rn=0 headersMs="));
+        assertTrue(report.contains("type=HTML declaredBytes="));
+        assertTrue(report.contains("h2=false"));
+        assertFalse(report.contains("text/html"));
+        assertFalse(report.contains("googlevideo"));
         assertTrue(log.snapshot().contains("audio OPEN_FAILED"));
+    }
+
+    @Test
+    public void logsOnlyTheCategoryOfANetworkFailure() throws IOException {
+        final var call = mock(Call.class);
+        when(call.execute()).thenThrow(new java.net.UnknownHostException(
+                "https://private.invalid/video?token=do-not-export"));
+        final var log = new SabrLog(null, true);
+        final var source = source(request -> call);
+        source.attachLog(log);
+        assertThrows(IOException.class, () -> source.open(spec()));
+        final String report = log.snapshot();
+        assertTrue(report.contains("audio CALL_FAILED rn=0 waitMs="));
+        assertTrue(report.contains("kind=DNS"));
+        assertFalse(report.contains("private.invalid"));
+        assertFalse(report.contains("token"));
+        assertFalse(report.contains("do-not-export"));
+        assertFalse(report.contains("UnknownHostException"));
     }
 
     @Test
@@ -325,6 +350,9 @@ public final class SabrDataSourceTest {
         final String report = log.snapshot();
         assertTrue(report.contains("audio HTTP 403"));
         assertTrue(report.contains("audio FIRST_BYTES"));
+        assertTrue(report.contains("type=UMP"));
+        assertTrue(report.contains("audio TRACK_BYTES 2"));
+        assertTrue(report.contains("requests=2 denied403=1"));
         assertTrue(report.contains("audio READ_FAILED"));
         assertTrue(!report.contains("sig=") && !report.contains("googlevideo"));
         assertTrue(!report.contains(ENDPOINT));
@@ -354,14 +382,19 @@ public final class SabrDataSourceTest {
         final SabrLog log = new SabrLog(null, false);
         SabrLog.activate(log);
         assertSame(log, SabrLog.latest());
-        for (int i = 0; i < 50; i++) {
+        for (int i = 0; i < 98; i++) {
             log.player(SabrLog.Event.READY, i, 3);
         }
         final String report = log.snapshot();
-        assertEquals(49, report.split("\n").length);
+        assertEquals(98, report.split("\n").length);
         assertTrue(report.contains("dropped=2"));
-        assertTrue(!report.contains("posMs=0 "));
-        assertTrue(report.contains("posMs=49 "));
+        assertTrue(report.contains("posMs=0 "));
+        assertTrue(report.contains("posMs=19 "));
+        assertTrue(report.contains("... omitted=2"));
+        assertFalse(report.contains("posMs=20 "));
+        assertFalse(report.contains("posMs=21 "));
+        assertTrue(report.contains("posMs=22 "));
+        assertTrue(report.contains("posMs=97 "));
         SabrLog.reset();
         SabrLog.activate(log);
         assertNull(SabrLog.latest());

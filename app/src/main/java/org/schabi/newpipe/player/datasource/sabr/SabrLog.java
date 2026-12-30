@@ -10,16 +10,30 @@ import java.util.concurrent.TimeUnit;
 
 /** Bounded, per-source diagnostics. No free text, URLs, track objects or exceptions. */
 public final class SabrLog {
-    private static final int LIMIT = 48;
+    private static final int START_LIMIT = 20;
+    private static final int TAIL_LIMIT = 76;
     private static volatile long generation;
     @Nullable private static volatile SabrLog current;
 
     public enum Event {
         BUFFERING, READY, ENDED, IDLE, SNAPSHOT, FIRST_FRAME, PLAYER_ERROR, PLAYER_HTTP,
-        OPEN, REQUEST, HTTP, BAD_TYPE, OPEN_FAILED, READ_FAILED, FIRST_BYTES, RENEW,
-        DIRECT_FALLBACK
+        OPEN, BAD_TYPE, OPEN_FAILED, READ_FAILED, FIRST_BYTES, RENEW,
+        DIRECT_FALLBACK, DIRECT_RESOLVE, RECOVERY_UNAVAILABLE, RECOVERY_TOO_LATE,
+        TRACK_BYTES, SESSION_DELAY_MS
     }
 
+    enum BodyType {
+        UMP, HTML, JSON, TEXT, OTHER, UNKNOWN
+    }
+
+    enum Failure {
+        CANCELLED, TIMEOUT, DNS, TLS, CONNECT, IO
+    }
+
+    private final ArrayDeque<String> startup = new ArrayDeque<>();
+    private int requests;
+    private int denials;
+    private boolean initiallyDirect;
     private final long created = System.nanoTime();
     private final long epoch = generation;
     private final ArrayDeque<String> events = new ArrayDeque<>();
@@ -56,6 +70,7 @@ public final class SabrLog {
     }
 
     public synchronized void selected(final int fallbackResource) {
+        initiallyDirect = fallbackResource != 0;
         fallback = fallbackResource;
     }
 
@@ -83,15 +98,50 @@ public final class SabrLog {
         add((audio ? "audio " : "video ") + event + " " + value);
     }
 
+    public void sources(final int audio, final int video, final int videoOnly) {
+        add("resolver DIRECT_OPTIONS audio=" + audio + " muxed=" + video
+                + " videoOnly=" + videoOnly);
+    }
+
+    private static String label(final boolean audio) {
+        return audio ? "audio " : "video ";
+    }
+
+    synchronized void request(final boolean audio, final long number, final int itag,
+                              final long positionMs, final int segment) {
+        requests++;
+        add(label(audio) + "REQUEST " + number + " itag=" + itag
+                + " endMs=" + positionMs + " lastSegment=" + segment);
+    }
+
+    synchronized void response(final boolean audio, final long number, final int code,
+                               final long waitMs, final BodyType type, final long length,
+                               final boolean http2) {
+        if (code == 403) {
+            denials++;
+        }
+        add(label(audio) + "HTTP " + code + " rn=" + number + " headersMs=" + waitMs
+                + " type=" + type + " declaredBytes=" + length + " h2=" + http2);
+    }
+
+    void failed(final boolean audio, final long number, final long waitMs, final Failure kind) {
+        add(label(audio) + "CALL_FAILED rn=" + number + " waitMs=" + waitMs + " kind=" + kind);
+    }
+
     private synchronized void add(final String entry) {
         if (!enabled()) {
             return;
         }
-        if (events.size() == LIMIT) {
+        final String line = "+" + elapsed() + "ms " + entry;
+        if (startup.size() < START_LIMIT) {
+            startup.addLast(line);
+            return;
+        }
+        if (events.size() == TAIL_LIMIT) {
             events.removeFirst();
             removed++;
         }
-        events.addLast("+" + elapsed() + "ms " + entry);
+        events.addLast(line);
     }
 
     private long elapsed() {
@@ -105,7 +155,15 @@ public final class SabrLog {
         final StringBuilder result = new StringBuilder("mode=")
                 .append(audioOnly ? "audio" : "video").append(" extraction=").append(extraction)
                 .append(" selected=").append(fallback == 0 ? "SABR" : "direct")
+                .append(" initial=").append(initiallyDirect ? "direct" : "SABR")
+                .append(" requests=").append(requests).append(" denied403=").append(denials)
                 .append(" elapsedMs=").append(elapsed()).append(" dropped=").append(removed);
+        for (final String entry : startup) {
+            result.append('\n').append(entry);
+        }
+        if (removed > 0) {
+            result.append("\n... omitted=").append(removed);
+        }
         for (final String entry : events) {
             result.append('\n').append(entry);
         }

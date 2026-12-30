@@ -15,15 +15,20 @@ import com.google.android.exoplayer2.upstream.DataSpec;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.net.ConnectException;
+import java.net.UnknownHostException;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
+import javax.net.ssl.SSLException;
+
 import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
@@ -57,6 +62,7 @@ public final class SabrDataSource extends BaseDataSource {
     private long requestNumber;
     @Nullable private SabrLog log;
     private boolean firstBytes;
+    private long responseBytes;
     private volatile CountDownLatch cancelled;
     @Nullable private volatile Call pending;
     @Nullable private Response response;
@@ -251,9 +257,8 @@ public final class SabrDataSource extends BaseDataSource {
         final Call call = active.calls.newCall(request);
         pending = call;
         checkCancelled();
-        record(SabrLog.Event.REQUEST, requestNumber);
-        response = call.execute();
-        record(SabrLog.Event.HTTP, response.code());
+        responseBytes = 0;
+        response = execute(call);
         checkCancelled();
         if (response.code() == 403) {
             // Never retry or renew here. Only an initial open may offer a different source.
@@ -271,6 +276,63 @@ public final class SabrDataSource extends BaseDataSource {
         requestNumber++;
     }
 
+    private Response execute(final Call call) throws IOException {
+        if (log == null || !log.enabled()) {
+            return call.execute();
+        }
+        log.request(track.audio, requestNumber, track.itag, session.endMs(), session.lastSegment());
+        final long start = System.nanoTime();
+        final Response result;
+        try {
+            result = call.execute();
+        } catch (final IOException error) {
+            log.failed(track.audio, requestNumber, elapsedMs(start), failure(call, error));
+            throw error;
+        }
+        // Never consume an error body. Retain fixed categories and numeric metadata only.
+        final var body = result.body();
+        log.response(track.audio, requestNumber, result.code(), elapsedMs(start),
+                body == null ? SabrLog.BodyType.UNKNOWN : bodyType(body.contentType()),
+                body == null ? -1 : body.contentLength(), result.protocol() == Protocol.HTTP_2);
+        return result;
+    }
+
+    private static long elapsedMs(final long start) {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+    }
+
+    private static SabrLog.Failure failure(final Call call, final IOException error) {
+        if (call.isCanceled() || Thread.currentThread().isInterrupted()) {
+            return SabrLog.Failure.CANCELLED;
+        } else if (error instanceof InterruptedIOException) {
+            return SabrLog.Failure.TIMEOUT;
+        } else if (error instanceof UnknownHostException) {
+            return SabrLog.Failure.DNS;
+        } else if (error instanceof SSLException) {
+            return SabrLog.Failure.TLS;
+        } else if (error instanceof ConnectException) {
+            return SabrLog.Failure.CONNECT;
+        }
+        return SabrLog.Failure.IO;
+    }
+
+    private static SabrLog.BodyType bodyType(@Nullable final MediaType type) {
+        if (type == null) {
+            return SabrLog.BodyType.UNKNOWN;
+        }
+        if (UMP.equalsIgnoreCase(type.type() + "/" + type.subtype())) {
+            return SabrLog.BodyType.UMP;
+        }
+        if ("html".equalsIgnoreCase(type.subtype())) {
+            return SabrLog.BodyType.HTML;
+        }
+        if ("json".equalsIgnoreCase(type.subtype())) {
+            return SabrLog.BodyType.JSON;
+        }
+        return "text".equalsIgnoreCase(type.type())
+                ? SabrLog.BodyType.TEXT : SabrLog.BodyType.OTHER;
+    }
+
     private void checkCancelled() throws InterruptedIOException {
         if (cancelled.getCount() == 0 || Thread.currentThread().isInterrupted()) {
             throw new InterruptedIOException("SABR request cancelled");
@@ -279,6 +341,9 @@ public final class SabrDataSource extends BaseDataSource {
 
     private void nextResponse() throws IOException {
         closeResponse();
+        if (session.delayMs() > 0) {
+            record(SabrLog.Event.SESSION_DELAY_MS, session.delayMs());
+        }
         try {
             cancelled.await(session.delayMs(), TimeUnit.MILLISECONDS);
         } catch (final InterruptedException interrupted) {
@@ -355,6 +420,7 @@ public final class SabrDataSource extends BaseDataSource {
                 checkCancelled();
                 final int count = reader.read(buffer, offset, length);
                 if (count > 0) {
+                    responseBytes += count;
                     if (!firstBytes) {
                         record(SabrLog.Event.FIRST_BYTES, count);
                         firstBytes = true;
@@ -393,6 +459,9 @@ public final class SabrDataSource extends BaseDataSource {
 
     private void closeResponse() {
         if (response != null) {
+            if (responseBytes > 0) {
+                record(SabrLog.Event.TRACK_BYTES, responseBytes);
+            }
             response.close();
             response = null;
         }
