@@ -242,8 +242,7 @@ class PoTokenWebView private constructor(
         return Instant.now().isAfter(expirationInstant)
     }
 
-    override fun localExpiryEpochMs(): Long? =
-        runCatching { expirationInstant.toEpochMilli() }.getOrNull()
+    override fun localExpiryEpochMs(): Long? = runCatching { expirationInstant.toEpochMilli() }.getOrNull()
     //endregion
 
     //region Handling multiple emitters
