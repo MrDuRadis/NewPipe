@@ -317,7 +317,7 @@ public final class SabrDataSourceTest {
 
     @Test
     public void reportsIncompleteOpeningResponseWithoutReplayingIt() throws IOException {
-        final Script script = new Script(bytes(35, 0, 99, 2, 111, 122));
+        final Script script = new Script(bytes(57, 4, 8, 13, 16, 1, 67, 2, 8, 7, 35, 2, 32, 33));
         final var log = new SabrLog(null, true);
         final var source = source(script);
         source.attachLog(log);
@@ -331,8 +331,11 @@ public final class SabrDataSourceTest {
         assertEquals(1, script.requests.size());
         final String report = log.snapshot();
         assertTrue(report.contains("audio UMP_RESPONSE rn=0 outcome=NO_SELECTED_HEADER"));
-        assertTrue(report.contains("parts=2 declaredPayloadBytes=2 mediaBytes=0"));
-        assertTrue(report.contains("partSample=35:0,99:2"));
+        assertTrue(report.contains("parts=3 declaredPayloadBytes=8 mediaBytes=0"));
+        assertTrue(report.contains("partSample=57:4,67:2,35:2"));
+        assertTrue(report.contains("CONTEXT_UPDATE(type=13 scope=1"));
+        assertTrue(report.contains("SNACKBAR(id=7)"));
+        assertTrue(report.contains("backoffMs=33"));
         assertTrue(report.contains("requests=1 denied403=0"));
     }
 

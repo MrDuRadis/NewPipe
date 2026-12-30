@@ -144,6 +144,43 @@ public final class UmpTrackReaderTest {
     }
 
     @Test
+    public void describesKnownControlMessagesWithoutExportingOpaqueValues() {
+        final UmpTrackReader control = reader(
+                57, 14, 8, 13, 16, 1, 26, 4, 's', 'e', 'c', 'r', 32, 1, 40, 2,
+                67, 2, 8, 7,
+                35, 9, 8, 22, 32, 33, 58, 1, 'x', 72, 0);
+        assertThrows(UmpTrackReader.IncompleteTrackException.class, () -> drain(control));
+        final String report = control.diagnostics();
+        assertTrue(report.contains("CONTEXT_UPDATE(type=13 scope=1 sendByDefault=true "
+                + "writePolicy=2 valuePresent=true)"));
+        assertTrue(report.contains("SNACKBAR(id=7)"));
+        assertTrue(report.contains("NEXT_POLICY(audioMs=22"));
+        assertTrue(report.contains("backoffMs=33 cookiePresent=true sendInitial=false)"));
+        assertTrue(!report.contains("secr"));
+        assertTrue(report.contains("mediaBytes=0"));
+    }
+
+    @Test
+    public void keepsUnknownAndMalformedIgnoredControlsDiagnosticOnly() {
+        final UmpTrackReader control = reader(57, 1, 26, 67, 1, 8, 99, 0);
+        assertThrows(UmpTrackReader.IncompleteTrackException.class, () -> drain(control));
+        final String report = control.diagnostics();
+        assertTrue(report.contains("controls=57:INVALID_METADATA,67:INVALID_METADATA"));
+        assertTrue(report.contains("outcome=NO_SELECTED_HEADER parts=3"));
+    }
+
+    @Test
+    public void boundsControlSamplesWithoutChangingTheEndOfResponse() {
+        final UmpTrackReader control = reader(67, 2, 8, 1, 67, 2, 8, 2, 67, 2, 8, 3,
+                67, 2, 8, 4, 67, 2, 8, 5, 67, 2, 8, 6, 67, 2, 8, 7);
+        assertThrows(UmpTrackReader.IncompleteTrackException.class, () -> drain(control));
+        final String report = control.diagnostics();
+        assertTrue(report.contains("SNACKBAR(id=6),..."));
+        assertTrue(!report.contains("SNACKBAR(id=7)"));
+        assertTrue(report.contains("outcome=NO_SELECTED_HEADER parts=7"));
+    }
+
+    @Test
     public void honoursThreadInterruption() {
         Thread.currentThread().interrupt();
         try {
