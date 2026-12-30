@@ -409,6 +409,49 @@ public final class SabrDataSourceTest {
     }
 
     @Test
+    public void reportsProtectionStatusAfterWaitWithoutRetryOrFallback() throws IOException {
+        for (final int status : new int[]{0, 2, 3, 99}) {
+            final var script = new Script(bytes(35, 2, 32, 1),
+                    join(bytes(47, 13, 26, 9, 'p', 'r', 'i', 'v', 'a', 't', 'e', 'i', 'd', 32, 12,
+                                    58, 4, 8, status, 16, 0),
+                            initial(1), segment(1, 0, 12)));
+            final var log = new SabrLog(null, true);
+            final var source = source(script);
+            source.attachLog(log);
+            source.open(spec());
+            final var failure = assertThrows(SabrDataSource.ProtectionFailure.class,
+                    () -> drain(source));
+            assertSame(failure, SabrDataSource.ResponseFailure.find(new IOException(failure)));
+            assertFalse(failure.isOpeningOf(log));
+            assertFalse(failure.alreadyRecovered());
+            assertEquals(2, script.requests.size());
+            assertNull(source.getUri());
+            final String report = log.snapshot();
+            assertTrue(report.contains("outcome=CONTROL_WAIT"));
+            assertTrue(report.contains("outcome=PROTECTION_UNCONFIRMED"));
+            assertTrue(report.contains("PLAYBACK_START(startPolicyPresent=false"));
+            assertTrue(report.contains("videoIdPresent=true startTimeoutMs=12"));
+            assertTrue(report.contains("STREAM_PROTECTION(status=" + status + " maxRetries=0)"));
+            assertFalse(report.contains("privateid"));
+            assertFalse(report.contains("FIRST_BYTES"));
+        }
+    }
+
+    @Test
+    public void protectionFailureOnFirstResponseDoesNotOfferFallback() throws IOException {
+        final var script = new Script(bytes(58, 2, 8, 3));
+        final var log = new SabrLog(null, true);
+        final var source = source(script);
+        source.attachLog(log);
+        source.open(spec());
+        final var failure = assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> drain(source));
+        assertFalse(failure.isOpeningOf(log));
+        assertEquals(1, script.requests.size());
+        assertTrue(log.snapshot().contains("STREAM_PROTECTION(status=3 maxRetries=absent)"));
+    }
+
+    @Test
     public void cancellationInterruptsControlWait() throws Exception {
         final var script = new Script(bytes(35, 3, 32, 192, 37));
         final var log = new SabrLog(null, true);

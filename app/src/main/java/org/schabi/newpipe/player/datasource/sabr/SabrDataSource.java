@@ -243,6 +243,13 @@ public final class SabrDataSource extends BaseDataSource {
         }
     }
 
+    /** A protection status must be confirmed before consuming protected media. */
+    public static final class ProtectionFailure extends ResponseFailure {
+        ProtectionFailure(final Throwable cause) {
+            super("SABR stream protection not confirmed", null, 200, cause);
+        }
+    }
+
     /** A local expiry is distinct from a denial returned by the server. */
     public static final class ExpiredSessionException extends IOException {
         ExpiredSessionException() {
@@ -475,6 +482,10 @@ public final class SabrDataSource extends BaseDataSource {
                 }
                 nextResponse();
             }
+        } catch (final UmpTrackReader.ProtectionException error) {
+            record(SabrLog.Event.READ_FAILED, requestNumber);
+            close();
+            throw new ProtectionFailure(error);
         } catch (final UmpTrackReader.ControlException error) {
             record(SabrLog.Event.READ_FAILED, requestNumber);
             close();
