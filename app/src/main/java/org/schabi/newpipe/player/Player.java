@@ -97,6 +97,7 @@ import org.schabi.newpipe.extractor.stream.StreamType;
 import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.fragments.detail.VideoDetailFragment;
 import org.schabi.newpipe.local.history.HistoryRecordManager;
+import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
 import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.event.PlayerEventListener;
 import org.schabi.newpipe.player.event.PlayerServiceEventListener;
@@ -115,6 +116,7 @@ import org.schabi.newpipe.player.playqueue.PlayQueue;
 import org.schabi.newpipe.player.playqueue.PlayQueueItem;
 import org.schabi.newpipe.player.playqueue.SinglePlayQueue;
 import org.schabi.newpipe.player.resolver.AudioPlaybackResolver;
+import org.schabi.newpipe.player.resolver.SabrPlayback;
 import org.schabi.newpipe.player.resolver.VideoPlaybackResolver;
 import org.schabi.newpipe.player.resolver.VideoPlaybackResolver.SourceType;
 import org.schabi.newpipe.player.ui.BackgroundPlayerUi;
@@ -198,6 +200,7 @@ public final class Player implements PlaybackListener, Listener {
 
     @Nullable
     private MediaSourceManager playQueueManager;
+    private final SabrPlayback.Recovery sabrRecovery = new SabrPlayback.Recovery();
 
     @Nullable
     private PlayQueueItem currentItem;
@@ -1581,12 +1584,17 @@ public final class Player implements PlaybackListener, Listener {
             }
             cause = cause.getCause();
         }
+        final var denied = SabrDataSource.ForbiddenException.find(error);
+        if (denied != null && recoverSabrStartup(denied)) {
+            return;
+        }
         Log.e(TAG, "ExoPlayer - onPlayerError() called with:", error);
 
         saveStreamProgressState();
         boolean isCatchableException = false;
 
-        switch (error.errorCode) {
+        // A terminal SABR denial must never enter the generic I/O reload branch.
+        switch (denied == null ? error.errorCode : ERROR_CODE_IO_BAD_HTTP_STATUS) {
             case ERROR_CODE_BEHIND_LIVE_WINDOW:
                 isCatchableException = true;
                 simpleExoPlayer.seekToDefaultPosition();
@@ -1632,6 +1640,27 @@ public final class Player implements PlaybackListener, Listener {
         if (fragmentListener != null) {
             fragmentListener.onPlayerError(error, isCatchableException);
         }
+    }
+
+    private boolean recoverSabrStartup(final SabrDataSource.ForbiddenException denied) {
+        if (exoPlayerIsNull() || playQueue == null
+                || playQueue.getIndex() != simpleExoPlayer.getCurrentMediaItemIndex()) {
+            return false;
+        }
+        final PlayQueueItem item = playQueue.getItem();
+        if (item == null || item != currentItem) {
+            return false;
+        }
+        final var tag = MediaItemTag.from(simpleExoPlayer.getCurrentMediaItem())
+                .orElse(currentMetadata);
+        final long position = Math.max(0L, simpleExoPlayer.getContentPosition());
+        if (!sabrRecovery.claim(item, tag, denied, position)) {
+            return false;
+        }
+        // Duration can still be unknown on the first open. Preserve the resume point.
+        playQueue.setRecovery(playQueue.getIndex(), position);
+        reloadPlayQueueManager();
+        return true;
     }
 
     private void createErrorNotification(@NonNull final PlaybackException error) {
@@ -2050,8 +2079,9 @@ public final class Player implements PlaybackListener, Listener {
     @Override // own playback listener
     @Nullable
     public MediaSource sourceOf(final PlayQueueItem item, final StreamInfo info) {
+        final SabrLog denied = sabrRecovery.forItem(item);
         if (audioPlayerSelected()) {
-            return audioResolver.resolve(info);
+            return audioResolver.resolve(info, denied);
         }
 
         if (isAudioOnly && videoResolver.getStreamSourceType().orElse(
@@ -2060,7 +2090,7 @@ public final class Player implements PlaybackListener, Listener {
             // If the current info has only video streams with audio and if the stream is played as
             // audio, we need to use the audio resolver, otherwise the video stream will be played
             // in background.
-            return audioResolver.resolve(info);
+            return audioResolver.resolve(info, denied);
         }
 
         // Even if the stream is played in background, we need to use the video resolver if the
@@ -2070,7 +2100,7 @@ public final class Player implements PlaybackListener, Listener {
         // Note that the video is not fetched when the app is in background because the video
         // renderer is fully disabled (see useVideoAndSubtitles method), except for HLS streams
         // (see https://github.com/google/ExoPlayer/issues/9282).
-        return videoResolver.resolve(info);
+        return videoResolver.resolve(info, denied);
     }
 
     public void disablePreloadingOfCurrentTrack() {

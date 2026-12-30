@@ -21,15 +21,18 @@ import org.schabi.newpipe.extractor.stream.interfaces.base.BaseVideoStream;
 import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
 import org.schabi.newpipe.player.datasource.sabr.SabrExtractorAdapter;
 import org.schabi.newpipe.player.datasource.sabr.SabrLog;
+import org.schabi.newpipe.player.mediaitem.MediaItemTag;
 import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
+import org.schabi.newpipe.player.playqueue.PlayQueueItem;
 import org.schabi.newpipe.player.stream.StreamCatalog;
 import org.schabi.newpipe.util.ListHelper;
 import org.schabi.newpipe.util.external_communication.ShareUtils;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.WeakHashMap;
 
-/** Choose a single WEB session before playback. No fallback after an HTTP request. */
+/** Select a WEB source or a separately available direct source for this queue item. */
 public final class SabrPlayback {
     private SabrPlayback() { }
 
@@ -56,11 +59,46 @@ public final class SabrPlayback {
         ShareUtils.copyToClipboard(context, report(context, log));
     }
 
+    // Queue items use identity equality. Never downgrade another copy of the same video.
+    public static final class Recovery {
+        private final WeakHashMap<PlayQueueItem, SabrLog> direct = new WeakHashMap<>();
+
+        public synchronized boolean claim(final PlayQueueItem item,
+                                          @Nullable final MediaItemTag tag,
+                                          final SabrDataSource.ForbiddenException denied,
+                                          final long positionMs) {
+            final SabrLog log = StreamInfoTag.logOf(tag);
+            if (tag == null || log == null || !denied.isOpeningOf(log)
+                    || forItem(item) != null || tag.getMaybeStreamInfo().isEmpty()) {
+                return false;
+            }
+            final var catalog = StreamCatalog.direct(tag.getMaybeStreamInfo().get());
+            if (catalog.getAudioStreams().isEmpty() && catalog.getVideoStreams().isEmpty()) {
+                return false;
+            }
+            if (!log.useDirectOnStartup(R.string.sabr_media_denied, positionMs)) {
+                return false;
+            }
+            direct.put(item, log);
+            return true;
+        }
+
+        @Nullable
+        public synchronized SabrLog forItem(final PlayQueueItem item) {
+            final SabrLog log = direct.get(item);
+            return log != null && log.enabled() ? log : null;
+        }
+    }
+
     // Keep the result with its item. A shared last-error field would race playlist preloading.
     static final class Selection {
         @Nullable final MediaSource source;
         @StringRes final int reason;
         @Nullable final SabrLog log;
+
+        static Selection direct(final SabrLog log) {
+            return new Selection(null, R.string.sabr_media_denied, log);
+        }
 
         private Selection(@Nullable final MediaSource source, @StringRes final int reason) {
             this(source, reason, null);
