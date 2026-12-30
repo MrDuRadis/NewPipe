@@ -174,13 +174,16 @@ public final class SabrDataSource extends BaseDataSource {
                 && "1".equals(spec.httpRequestHeaders.get("Icy-MetaData"))));
     }
 
-    /** Distinguish a media denial from generic I/O failures that reload the queue. */
-    public static final class ForbiddenException extends IOException {
+    /** A terminal response failure; only an initial response may switch source. */
+    public abstract static class ResponseFailure extends IOException {
         @Nullable private final transient SabrLog opening;
+        private final int responseCode;
 
-        public ForbiddenException(@Nullable final SabrLog opening) {
-            super("SABR HTTP 403");
+        ResponseFailure(final String message, @Nullable final SabrLog opening,
+                        final int responseCode, @Nullable final Throwable cause) {
+            super(message, cause);
             this.opening = opening;
+            this.responseCode = responseCode;
         }
 
         public boolean isOpeningOf(@Nullable final SabrLog candidate) {
@@ -191,16 +194,45 @@ public final class SabrDataSource extends BaseDataSource {
             return opening != null && opening.fallback() != 0;
         }
 
+        public int responseCode() {
+            return responseCode;
+        }
+
         @Nullable
-        public static ForbiddenException find(final Throwable error) {
+        public static ResponseFailure find(final Throwable error) {
             Throwable cause = error;
             for (int depth = 0; cause != null && depth < 8; depth++) {
-                if (cause instanceof ForbiddenException denied) {
-                    return denied;
+                if (cause instanceof ResponseFailure failure) {
+                    return failure;
                 }
                 cause = cause.getCause();
             }
             return null;
+        }
+    }
+
+    /** A denied POST is never retried. */
+    public static final class ForbiddenException extends ResponseFailure {
+        public ForbiddenException(@Nullable final SabrLog opening) {
+            super("SABR HTTP 403", opening, 403, null);
+        }
+
+        @Nullable
+        public static ForbiddenException find(final Throwable error) {
+            return ResponseFailure.find(error) instanceof ForbiddenException denied
+                    ? denied : null;
+        }
+    }
+
+    /** An accepted HTTP response ended without a complete selected track. */
+    public static final class IncompleteTrackException extends ResponseFailure {
+        public IncompleteTrackException(@Nullable final SabrLog opening) {
+            this(opening, null);
+        }
+
+        IncompleteTrackException(@Nullable final SabrLog opening,
+                                 @Nullable final Throwable cause) {
+            super("Missing complete UMP track", opening, 200, cause);
         }
     }
 
@@ -432,6 +464,13 @@ public final class SabrDataSource extends BaseDataSource {
                 }
                 nextResponse();
             }
+        } catch (final UmpTrackReader.IncompleteTrackException error) {
+            // A clean EOF is not proof of successful media delivery. Do not replay this POST.
+            final SabrLog opening = requestNumber == 1 && active == this && !firstBytes
+                    ? log : null;
+            record(SabrLog.Event.READ_FAILED, requestNumber);
+            close();
+            throw new IncompleteTrackException(opening, error);
         } catch (final IOException | RuntimeException error) {
             record(SabrLog.Event.READ_FAILED, requestNumber);
             close();
@@ -459,6 +498,9 @@ public final class SabrDataSource extends BaseDataSource {
 
     private void closeResponse() {
         if (response != null) {
+            if (reader != null && log != null && log.enabled()) {
+                log.umpResponse(track.audio, requestNumber - 1, reader);
+            }
             if (responseBytes > 0) {
                 record(SabrLog.Event.TRACK_BYTES, responseBytes);
             }

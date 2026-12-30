@@ -29,6 +29,19 @@ final class UmpTrackReader {
     private static final int MAX_PART = 16 * 1024 * 1024;
     private static final int MAX_METADATA = 64 * 1024;
     private static final int MAX_PARTS = 65536;
+    private static final int LOG_PARTS = 16;
+    private static final int LOG_HEADERS = 8;
+
+    enum Outcome {
+        OPEN, COMPLETE, EMPTY, NO_SELECTED_HEADER, MISSING_END, TRUNCATED, INTERRUPTED_IO, IO_ERROR
+    }
+
+    /** Clean response boundary reached without a complete selected segment. */
+    static final class IncompleteTrackException extends EOFException {
+        IncompleteTrackException() {
+            super("Missing complete UMP track");
+        }
+    }
 
     private final DataInputStream input;
     private final SabrTrack track;
@@ -42,6 +55,14 @@ final class UmpTrackReader {
     private long received;
     private boolean completed;
     private boolean ended;
+    private Outcome outcome = Outcome.OPEN;
+    private long declaredPayloadBytes;
+    private long mediaBytes;
+    private int selectedHeaders;
+    private int selectedEnds;
+    private int otherHeaders;
+    private final StringBuilder partSample = new StringBuilder();
+    private final StringBuilder headerSample = new StringBuilder();
 
     UmpTrackReader(final InputStream source, final SabrTrack track) {
         this(source, track, null);
@@ -54,6 +75,24 @@ final class UmpTrackReader {
     }
 
     int read(final byte[] target, final int offset, final int size) throws IOException {
+        try {
+            return readMedia(target, offset, size);
+        } catch (final IOException error) {
+            if (outcome == Outcome.OPEN) {
+                if (error instanceof InterruptedIOException) {
+                    outcome = Outcome.INTERRUPTED_IO;
+                } else if (error instanceof EOFException) {
+                    outcome = Outcome.TRUNCATED;
+                } else {
+                    outcome = Outcome.IO_ERROR;
+                }
+            }
+            throw error;
+        }
+    }
+
+    private int readMedia(final byte[] target, final int offset, final int size)
+            throws IOException {
         if (size == 0) {
             return 0;
         }
@@ -71,6 +110,7 @@ final class UmpTrackReader {
         }
         remaining -= count;
         received += count;
+        mediaBytes += count;
         return count;
     }
 
@@ -78,8 +118,16 @@ final class UmpTrackReader {
         final int first = input.read();
         if (first < 0) {
             if (current != -1 || !completed) {
-                throw new EOFException("Missing complete UMP track");
+                if (parts == 0) {
+                    outcome = Outcome.EMPTY;
+                } else if (selectedHeaders == 0) {
+                    outcome = Outcome.NO_SELECTED_HEADER;
+                } else {
+                    outcome = Outcome.MISSING_END;
+                }
+                throw new IncompleteTrackException();
             }
+            outcome = Outcome.COMPLETE;
             ended = true;
             return;
         }
@@ -89,6 +137,10 @@ final class UmpTrackReader {
         }
         final int type = number(first);
         final int length = number(input.readUnsignedByte());
+        declaredPayloadBytes += length;
+        if (parts <= LOG_PARTS) {
+            appendSample(partSample, type + ":" + length);
+        }
         if (length > MAX_PART) {
             throw new IOException("Excessive UMP part size");
         }
@@ -132,6 +184,14 @@ final class UmpTrackReader {
 
     private void start(final SabrWire.Header header) throws IOException {
         final int id = header.id;
+        if (selectedHeaders + otherHeaders < LOG_HEADERS) {
+            appendSample(headerSample, Integer.toString(header.itag));
+        }
+        if (header.itag == track.itag) {
+            selectedHeaders++;
+        } else {
+            otherHeaders++;
+        }
         if (id < 0 || id >= active.length || active[id]) {
             throw new IOException("Invalid or duplicate UMP header ID");
         }
@@ -185,7 +245,33 @@ final class UmpTrackReader {
             }
             current = -1;
             completed = true;
+            selectedEnds++;
         }
+    }
+
+    private static void appendSample(final StringBuilder sample, final String value) {
+        if (sample.length() != 0) {
+            sample.append(',');
+        }
+        sample.append(value);
+    }
+
+    // Only numeric framing metadata and fixed outcomes are exported. No body bytes or IDs.
+    String diagnostics() {
+        return "outcome=" + outcome + " parts=" + parts
+                + " declaredPayloadBytes=" + declaredPayloadBytes
+                + " mediaBytes=" + mediaBytes + " selectedHeaders=" + selectedHeaders
+                + " selectedEnds=" + selectedEnds + " otherHeaders=" + otherHeaders
+                + " partSample=" + sample(partSample, parts > LOG_PARTS)
+                + " itagSample="
+                + sample(headerSample, selectedHeaders + otherHeaders > LOG_HEADERS);
+    }
+
+    private static String sample(final StringBuilder values, final boolean omitted) {
+        if (values.length() == 0) {
+            return "-";
+        }
+        return values.toString() + (omitted ? ",..." : "");
     }
 
     private byte[] metadata(final int length) throws IOException {

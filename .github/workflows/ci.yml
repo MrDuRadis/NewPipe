@@ -179,6 +179,7 @@ jobs:
               "distinguishesWebFailuresForEachItem",
               "describesPreparationFailureBeforeAnyMediaRequest",
               "recoversOnlyTheDeniedQueueEntryAndKeepsItsLog",
+              "recoversIncompleteStartupResponseWithoutReportingADenial",
               "recoversAudioAfterOpeningDenial",
               "refusesFallbackWithoutADirectSourceOrAfterReady",
               "invalidatesOnlyStreamEntriesForTheSelectedService",

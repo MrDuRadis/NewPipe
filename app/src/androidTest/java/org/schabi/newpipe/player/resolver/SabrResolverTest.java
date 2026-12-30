@@ -294,6 +294,32 @@ public final class SabrResolverTest {
     }
 
     @Test
+    public void recoversIncompleteStartupResponseWithoutReportingADenial() {
+        final var data = new PlayerDataSource(context, null);
+        final var player = videoPlayer(data);
+        final var info = info("Ag==");
+        info.setStreams(List.of(info.getStreams().get(0), directVideo()));
+        final var item = new PlayQueueItem(info);
+        final var active = tag(player.resolve(info), info);
+        final var log = StreamInfoTag.logOf(active);
+        final var recovery = new SabrPlayback.Recovery();
+        final var incomplete = new SabrDataSource.IncompleteTrackException(log);
+        assertTrue(recovery.claim(item, active, incomplete, 0));
+        assertTrue(incomplete.alreadyRecovered());
+        assertFalse(recovery.claim(item, active, incomplete, 0));
+        final var direct = player.resolve(info, recovery.forItem(item));
+        final var directTag = MediaItemTag.from(direct.getMediaItem()).get();
+        assertSame(log, StreamInfoTag.logOf(directTag));
+        assertEquals(R.string.sabr_media_incomplete,
+                directTag.getMaybeQuality().get().getSabrFallback());
+        assertEquals(URL, direct.getMediaItem().localConfiguration.uri.toString());
+        final var report = SabrPlayback.report(context, log);
+        assertTrue(report.contains("fallback=sabr_media_incomplete"));
+        assertTrue(report.contains("DIRECT_FALLBACK posMs=0 code=200"));
+        assertTrue(report.contains("denied403=0"));
+    }
+
+    @Test
     public void refusesFallbackWithoutADirectSourceOrAfterReady() {
         final var info = info("Ag==");
         final var player = videoPlayer(new PlayerDataSource(context, null));

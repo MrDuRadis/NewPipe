@@ -1593,9 +1593,9 @@ public final class Player implements PlaybackListener, Listener {
             }
             cause = cause.getCause();
         }
-        final var denied = SabrDataSource.ForbiddenException.find(error);
-        // Both tracks may report the same denial while the direct source is loading.
-        if (denied != null && (denied.alreadyRecovered() || recoverSabrStartup(denied))) {
+        final var failure = SabrDataSource.ResponseFailure.find(error);
+        // Both tracks may report a terminal response while the direct source is loading.
+        if (failure != null && (failure.alreadyRecovered() || recoverSabrStartup(failure))) {
             return;
         }
         Log.e(TAG, "ExoPlayer - onPlayerError() called with:", error);
@@ -1603,8 +1603,16 @@ public final class Player implements PlaybackListener, Listener {
         saveStreamProgressState();
         boolean isCatchableException = false;
 
-        // A terminal SABR denial must never enter the generic I/O reload branch.
-        switch (denied == null ? error.errorCode : ERROR_CODE_IO_BAD_HTTP_STATUS) {
+        // A terminal SABR response must never enter the generic I/O reload branch.
+        final int handlingCode;
+        if (failure == null) {
+            handlingCode = error.errorCode;
+        } else if (failure instanceof SabrDataSource.ForbiddenException) {
+            handlingCode = ERROR_CODE_IO_BAD_HTTP_STATUS;
+        } else {
+            handlingCode = ERROR_CODE_PARSING_CONTAINER_MALFORMED;
+        }
+        switch (handlingCode) {
             case ERROR_CODE_BEHIND_LIVE_WINDOW:
                 isCatchableException = true;
                 simpleExoPlayer.seekToDefaultPosition();
@@ -1652,7 +1660,7 @@ public final class Player implements PlaybackListener, Listener {
         }
     }
 
-    private boolean recoverSabrStartup(final SabrDataSource.ForbiddenException denied) {
+    private boolean recoverSabrStartup(final SabrDataSource.ResponseFailure failure) {
         if (exoPlayerIsNull() || playQueue == null
                 || playQueue.getIndex() != simpleExoPlayer.getCurrentMediaItemIndex()) {
             return false;
@@ -1664,7 +1672,7 @@ public final class Player implements PlaybackListener, Listener {
         final var tag = MediaItemTag.from(simpleExoPlayer.getCurrentMediaItem())
                 .orElse(currentMetadata);
         final long position = Math.max(0L, simpleExoPlayer.getContentPosition());
-        if (!sabrRecovery.claim(item, tag, denied, position)) {
+        if (!sabrRecovery.claim(item, tag, failure, position)) {
             return false;
         }
         // Duration can still be unknown on the first open. Preserve the resume point.

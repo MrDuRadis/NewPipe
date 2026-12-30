@@ -7,6 +7,7 @@ package org.schabi.newpipe.player.datasource.sabr;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -112,6 +113,34 @@ public final class UmpTrackReaderTest {
         rejects(20, 240, 1, 0, 1, 0);
         rejects(20, 192, 1);
         rejects(20, 1, 8);
+    }
+
+    @Test
+    public void distinguishesEmptyControlOnlyAndUnfinishedTrackResponses() throws IOException {
+        final UmpTrackReader empty = reader();
+        assertThrows(UmpTrackReader.IncompleteTrackException.class, () -> drain(empty));
+        assertTrue(empty.diagnostics().contains("outcome=EMPTY parts=0"));
+
+        final UmpTrackReader control = reader(35, 0, 99, 2, 123, 123);
+        assertThrows(UmpTrackReader.IncompleteTrackException.class, () -> drain(control));
+        final String report = control.diagnostics();
+        assertTrue(report.contains("outcome=NO_SELECTED_HEADER parts=2"));
+        assertTrue(report.contains("mediaBytes=0 selectedHeaders=0"));
+        assertTrue(report.contains("partSample=35:0,99:2"));
+        assertTrue(!report.contains("123"));
+
+        final UmpTrackReader other = reader(
+                20, 7, 8, 1, 18, 1, 'v', 24, 43, 21, 2, 1, 90, 22, 1, 1);
+        assertThrows(UmpTrackReader.IncompleteTrackException.class, () -> drain(other));
+        assertTrue(other.diagnostics().contains("otherHeaders=1"));
+        assertTrue(other.diagnostics().contains("itagSample=43"));
+
+        final UmpTrackReader missingEnd = reader(
+                20, 7, 8, 1, 18, 1, 'v', 24, 42, 21, 2, 1, 10);
+        assertThrows(UmpTrackReader.IncompleteTrackException.class, () -> drain(missingEnd));
+        assertTrue(missingEnd.diagnostics().contains("outcome=MISSING_END"));
+        assertTrue(missingEnd.diagnostics().contains("mediaBytes=1 selectedHeaders=1"));
+        assertTrue(missingEnd.diagnostics().contains("selectedEnds=0"));
     }
 
     @Test

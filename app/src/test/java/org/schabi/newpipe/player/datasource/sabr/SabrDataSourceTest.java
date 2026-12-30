@@ -316,6 +316,43 @@ public final class SabrDataSourceTest {
     }
 
     @Test
+    public void reportsIncompleteOpeningResponseWithoutReplayingIt() throws IOException {
+        final Script script = new Script(bytes(35, 0, 99, 2, 111, 122));
+        final var log = new SabrLog(null, true);
+        final var source = source(script);
+        source.attachLog(log);
+        source.open(spec());
+        final var failure = assertThrows(SabrDataSource.IncompleteTrackException.class,
+                () -> drain(source));
+        assertSame(failure, SabrDataSource.ResponseFailure.find(new IOException(failure)));
+        assertTrue(failure.isOpeningOf(log));
+        assertEquals(200, failure.responseCode());
+        assertNull(source.getUri());
+        assertEquals(1, script.requests.size());
+        final String report = log.snapshot();
+        assertTrue(report.contains("audio UMP_RESPONSE rn=0 outcome=NO_SELECTED_HEADER"));
+        assertTrue(report.contains("parts=2 declaredPayloadBytes=2 mediaBytes=0"));
+        assertTrue(report.contains("partSample=35:0,99:2"));
+        assertTrue(report.contains("requests=1 denied403=0"));
+    }
+
+    @Test
+    public void incompleteContinuationIsTerminalRatherThanAStartupFailure() throws IOException {
+        final Script script = new Script(initial(1), bytes(35, 0));
+        final var log = new SabrLog(null, true);
+        final var source = source(script);
+        source.attachLog(log);
+        source.open(spec());
+        final var failure = assertThrows(SabrDataSource.IncompleteTrackException.class,
+                () -> drain(source));
+        assertFalse(failure.isOpeningOf(log));
+        assertEquals(2, script.requests.size());
+        assertNull(source.getUri());
+        assertTrue(log.snapshot().contains("UMP_RESPONSE rn=0 outcome=COMPLETE"));
+        assertTrue(log.snapshot().contains("UMP_RESPONSE rn=1 outcome=NO_SELECTED_HEADER"));
+    }
+
+    @Test
     public void logsOnlyTheCategoryOfANetworkFailure() throws IOException {
         final var call = mock(Call.class);
         when(call.execute()).thenThrow(new java.net.UnknownHostException(

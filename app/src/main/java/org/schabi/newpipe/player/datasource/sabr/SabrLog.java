@@ -80,11 +80,16 @@ public final class SabrLog {
     }
 
     public synchronized boolean useDirectOnStartup(final int reason, final long positionMs) {
+        return useDirectOnStartup(reason, positionMs, 403);
+    }
+
+    public synchronized boolean useDirectOnStartup(final int reason, final long positionMs,
+                                                    final int responseCode) {
         if (!enabled() || started || fallback != 0) {
             return false;
         }
         fallback = reason;
-        player(Event.DIRECT_FALLBACK, positionMs, 403);
+        player(Event.DIRECT_FALLBACK, positionMs, responseCode);
         return true;
     }
 
@@ -136,6 +141,10 @@ public final class SabrLog {
         }
         add(label(audio) + "HTTP " + code + " rn=" + number + " headersMs=" + waitMs
                 + " type=" + type + " declaredBytes=" + length + " h2=" + http2);
+    }
+
+    void umpResponse(final boolean audio, final long number, final UmpTrackReader reader) {
+        add(label(audio) + "UMP_RESPONSE rn=" + number + " " + reader.diagnostics());
     }
 
     void failed(final boolean audio, final long number, final long waitMs, final Failure kind) {
