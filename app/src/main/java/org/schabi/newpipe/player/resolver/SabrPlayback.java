@@ -47,7 +47,7 @@ public final class SabrPlayback {
         final String build = suffix.matches("b[0-9]+a[0-9]+") ? suffix : "local";
         final String reason = log.fallback() == 0 ? "none"
                 : context.getResources().getResourceEntryName(log.fallback());
-        return "NewPipe SABR log v2 build=" + build + " api=" + Build.VERSION.SDK_INT
+        return "NewPipe SABR log v3 build=" + build + " api=" + Build.VERSION.SDK_INT
                 + " fallback=" + reason + "\n" + log.snapshot();
     }
 
@@ -100,8 +100,17 @@ public final class SabrPlayback {
         @StringRes final int reason;
         @Nullable final SabrLog log;
 
+        void resolvingDirect(final StreamCatalog catalog) {
+            if (log != null) {
+                if (reason != R.string.sabr_media_denied) {
+                    log.sources(catalog.getAudioStreams().size(), catalog.getVideoStreams().size(),
+                            catalog.getVideoOnlyStreams().size());
+                }
+                log.player(SabrLog.Event.DIRECT_RESOLVE, -1, 0);
+            }
+        }
+
         static Selection direct(final SabrLog log) {
-            log.player(SabrLog.Event.DIRECT_RESOLVE, -1, 0);
             return new Selection(null, R.string.sabr_media_denied, log);
         }
 
@@ -117,9 +126,19 @@ public final class SabrPlayback {
         }
     }
 
+    @Nullable
+    private static WebSabrSession.Status outcome(final StreamInfo info) {
+        final var value = info.getStreamDiagnostics();
+        if (value instanceof WebSabrSession.Report report) {
+            return report.status();
+        }
+        return value instanceof WebSabrSession.Status status ? status : null;
+    }
+
     @StringRes
     private static int sessionFallback(final StreamInfo info) {
-        if (!(info.getStreamDiagnostics() instanceof WebSabrSession.Status status)) {
+        final var status = outcome(info);
+        if (status == null) {
             return R.string.sabr_no_session;
         }
         return switch (status) {
@@ -163,9 +182,10 @@ public final class SabrPlayback {
         if (info.getServiceId() != ServiceList.YouTube.getServiceId() || !isEnabled(context)) {
             return new Selection(null, 0);
         }
-        final SabrLog log = new SabrLog(
-                info.getStreamDiagnostics() instanceof WebSabrSession.Status status
-                        ? status : null, quality == null);
+        final SabrLog log = new SabrLog(outcome(info), quality == null);
+        if (info.getStreamDiagnostics() instanceof WebSabrSession.Report report) {
+            log.extraction(report);
+        }
         final Selection result = select(context, info, language, quality, resolution, log);
         log.selected(result.reason);
         return new Selection(result.source, result.reason, log);

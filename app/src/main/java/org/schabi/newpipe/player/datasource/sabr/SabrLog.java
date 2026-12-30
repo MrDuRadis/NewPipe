@@ -16,10 +16,11 @@ public final class SabrLog {
     @Nullable private static volatile SabrLog current;
 
     public enum Event {
-        BUFFERING, READY, ENDED, IDLE, SNAPSHOT, FIRST_FRAME, PLAYER_ERROR, PLAYER_HTTP,
+        BUFFERING, READY, ENDED, IDLE, FIRST_FRAME, PLAYER_ERROR, PLAYER_HTTP,
         OPEN, BAD_TYPE, OPEN_FAILED, READ_FAILED, FIRST_BYTES, RENEW,
         DIRECT_FALLBACK, DIRECT_RESOLVE, RECOVERY_UNAVAILABLE, RECOVERY_TOO_LATE,
-        TRACK_BYTES, SESSION_DELAY_MS
+        TRACK_BYTES, SESSION_DELAY_MS, ATTACHED, PLAY_REQUESTED, PAUSE_REQUESTED,
+        PLAYING, NOT_PLAYING
     }
 
     enum BodyType {
@@ -96,6 +97,19 @@ public final class SabrLog {
 
     void track(final boolean audio, final Event event, final long value) {
         add((audio ? "audio " : "video ") + event + " " + value);
+    }
+
+    public void extraction(final WebSabrSession.Report report) {
+        add("extractor WEB webMs=" + report.webMs() + " preparation=" + report.preparation()
+                + " prepareMs=" + report.prepareMs());
+    }
+
+    public void snapshotPlayer(final long position, final int state, final long bufferedMs,
+                               final boolean playWhenReady, final boolean playing,
+                               final boolean loading) {
+        add("player SNAPSHOT posMs=" + position + " code=" + state + " bufferedMs=" + bufferedMs
+                + " playWhenReady=" + playWhenReady + " playing=" + playing
+                + " loading=" + loading);
     }
 
     public void sources(final int audio, final int video, final int videoOnly) {

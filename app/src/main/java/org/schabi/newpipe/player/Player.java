@@ -1062,6 +1062,8 @@ public final class Player implements PlaybackListener, Listener {
     //region Playback states
     @Override
     public void onPlayWhenReadyChanged(final boolean playWhenReady, final int reason) {
+        recordPlayback(playWhenReady ? SabrLog.Event.PLAY_REQUESTED
+                : SabrLog.Event.PAUSE_REQUESTED, reason);
         if (DEBUG) {
             Log.d(TAG, "ExoPlayer - onPlayWhenReadyChanged() called with: "
                     + "playWhenReady = [" + playWhenReady + "], "
@@ -1071,6 +1073,12 @@ public final class Player implements PlaybackListener, Listener {
                 ? com.google.android.exoplayer2.Player.STATE_IDLE
                 : simpleExoPlayer.getPlaybackState();
         updatePlaybackState(playWhenReady, playbackState);
+    }
+
+    @Override
+    public void onIsPlayingChanged(final boolean isPlaying) {
+        recordPlayback(isPlaying ? SabrLog.Event.PLAYING : SabrLog.Event.NOT_PLAYING,
+                exoPlayerIsNull() ? -1 : simpleExoPlayer.getPlaybackState());
     }
 
     private void recordPlayback(final SabrLog.Event event, final int code) {
@@ -1412,6 +1420,7 @@ public final class Player implements PlaybackListener, Listener {
                             .flatMap(MediaItemTag::getMaybeAudioTrack).orElse(null);
             currentMetadata = tag;
             SabrLog.activate(StreamInfoTag.logOf(tag));
+            recordPlayback(SabrLog.Event.ATTACHED, player.getPlaybackState());
 
             if (!currentMetadata.getErrors().isEmpty()) {
                 // new errors might have been added even if previousInfo == tag.getMaybeStreamInfo()

@@ -8,7 +8,7 @@ name for serialized download metadata. Its license and author credits are retain
 
 Check out the Android fork and the extractor fork in sibling directories named
 `NewPipe` and `NewPipeExtractor`. Use extractor revision
-`d8bed419b507cec95d95b35e7aa0f8fa188bed05`. With JDK 21, the JDK 17 toolchain and
+`493da898332630fec3fffee5185de7cb804626b6`. With JDK 21, the JDK 17 toolchain and
 Android SDK 37 available, run these commands from `NewPipe`.
 
 ```sh
@@ -60,12 +60,28 @@ player has already closed, use **Settings → Video and audio → Copy SABR log*
 in the same process. Paste the text into a message, review it and decide
 whether to send it. No upload is performed. No ADB or system log is needed.
 
-Log v2 keeps the initial and current selection, total SABR requests and media
-403 count. It measures time from source resolution, excluding the earlier
-extractor request. `URL_PREPARED` means the existing player manager updated
-the WEB endpoint. `AVAILABLE` means no change was required. If preparation
-fails, `URL_PREPARATION_FAILED` preserves direct streams without sending the
-raw WEB endpoint to the player. None of these statuses proves media delivery.
+Log v3 includes a per-extraction WEB report, even when the player starts on a
+direct stream. The relative event clock starts at resolution. The extractor
+line carries earlier durations in milliseconds and can come from cached
+stream information. `webMs` covers the optional WEB metadata path including
+provider and player context. `prepareMs` covers the player manager call.
+A duration of -1 indicates a stage that did not run.
+
+- `NOT_RUN` means the WEB media URL preparation stage was never reached.
+- `NOT_NEEDED` and `PREPARED` indicate an unchanged ordinary endpoint and
+  an accepted player result respectively.
+- `PLAYER_IO` means the manager reported an I/O cause. `PLAYER_ERROR` is
+  any other manager failure. No exception message or URL is copied.
+- `NO_RESULT`, `INVALID_RESULT`, `INVALID_INPUT`, `UNCHANGED`,
+  `DESTINATION_CHANGED` and `QUERY_CHANGED` describe local rejection of
+  the result. No rejected endpoint is sent to the media server.
+
+Request totals count SABR media calls only. `DIRECT_OPTIONS` and
+`DIRECT_RESOLVE` also appear on an initial direct selection. `ATTACHED`
+records the state observed when player metadata became available. Check
+`PLAYING` and `NOT_PLAYING` independently of a first frame or a ready state.
+The quality menu snapshot includes buffered duration, play intent, actual
+playback and loading. Copying from settings uses the last recorded events.
 
 Each track logs its format number, media position and last segment when
 requesting data. `headersMs` measures the wait for response headers, including

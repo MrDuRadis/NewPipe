@@ -27,6 +27,7 @@ import org.schabi.newpipe.extractor.downloader.Response;
 import org.schabi.newpipe.extractor.services.youtube.PoTokenResult;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper;
+import org.schabi.newpipe.extractor.services.youtube.extractors.WebSabrSession;
 import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor;
 import org.schabi.newpipe.extractor.services.youtube.stream.YoutubeBaseDemuxedStream;
 import org.schabi.newpipe.extractor.services.youtube.stream.YoutubeSabrStream;
@@ -135,6 +136,22 @@ public final class SabrExtractorAdapterTest {
         assertEquals(1, direct.getAudioStreams().size());
         assertTrue(direct.getVideoOnlyStreams().isEmpty());
         assertTrue(direct.getAudioStreams().get(0).isUrl());
+    }
+
+    @Test
+    public void keepsExtractorTimingSeparateFromMediaRequests() throws Exception {
+        final var extractor = YouTube.getStreamExtractor(
+                "https://www.youtube.com/watch?v=" + VIDEO);
+        extractor.fetchPage();
+        extractor.getStreams();
+        final var report = (WebSabrSession.Report) extractor.getStreamDiagnostics();
+        final var log = new SabrLog(report.status(), false);
+        log.extraction(report);
+        final String text = log.snapshot();
+        assertTrue(text.contains("requests=0 denied403=0"));
+        assertTrue(text.contains("preparation=NOT_NEEDED"));
+        assertTrue(report.webMs() >= 0 && report.prepareMs() >= 0);
+        assertTrue(!text.contains(VIDEO) && !text.contains(ENDPOINT));
     }
 
     private static YoutubeSabrStream extract() throws Exception {
