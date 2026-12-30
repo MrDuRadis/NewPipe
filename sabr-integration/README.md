@@ -8,7 +8,7 @@ name for serialized download metadata. Its license and author credits are retain
 
 Check out the Android fork and the extractor fork in sibling directories named
 `NewPipe` and `NewPipeExtractor`. Use extractor revision
-`93528a0e6fb3747ffe43d43ecb472fe048bc19d6`. With JDK 21, the JDK 17 toolchain and
+`ee212ed23e89750f1d96bbb1c870a5f77d8eddfa`. With JDK 21, the JDK 17 toolchain and
 Android SDK 37 available, run these commands from `NewPipe`.
 
 ```sh
@@ -340,3 +340,28 @@ only measures configuration and is not expected to fix the cutoff. If
 `DEFAULT_ENABLED` is observed, it does not establish that the native source
 can obtain an accepted proof. Do not repeatedly retest the same denied
 session or generate new previews without a concrete supported capability.
+
+## Native attestation: source-level refusal
+
+The public WebView Media Integrity API is scoped to the embedded media
+provider. AndroidX configures origin permissions, not a native SABR proof.
+The ordinary Play Integrity token is verified by the app's linked project;
+its WebView-specific request mode is explicitly restricted to allowlisted
+system callers (see [Android's builder reference](https://developer.android.com/google/play/integrity/reference/com/google/android/play/core/integrity/StandardIntegrityManager.PrepareIntegrityTokenRequest.Builder)).
+No supported native YouTube SABR attestation exchange has been identified.
+Do not configure restricted modes or reuse embedded credentials.
+
+The local terminal protection requirement now belongs to the logical
+SABR media source and is shared by its audio and video loaders. Status 3
+observed on either track prevents new exchanges, including a new loader,
+a seek requiring a new exchange, or an expired-session renewal in that
+source. It is not cleared on loader close. An already admitted HTTP
+response can finish supplying media actually offered by the server; a
+replacement obtained during a concurrent refusal is not used. Pending
+and accepted statuses remain per-track and do not clear a required state.
+Unrelated sources do not share the gate. This is a conservative local
+policy, not a claim about the scope of the server's attestation challenge.
+`ATTESTATION_BLOCKED` reports a locally prevented exchange; no real
+credential or new attestation mechanism is introduced. Synthetic tests
+exercise sibling continuation, reopening, seeking and expiry/late refresh.
+A supported native service contract is still required for durable playback.

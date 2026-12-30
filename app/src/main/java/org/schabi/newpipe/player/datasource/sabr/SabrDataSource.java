@@ -59,6 +59,7 @@ public final class SabrDataSource extends BaseDataSource {
     private final long expirySeconds;
     private final LongSupplier nowMs;
     @Nullable private final SabrRenewal renewal;
+    private final SabrAttestationState attestation;
     private SabrDataSource active = this;
     private SabrSession session;
     private long requestNumber;
@@ -90,6 +91,7 @@ public final class SabrDataSource extends BaseDataSource {
         this.nowMs = nowMs;
         this.durationMs = 0;
         renewal = null;
+        attestation = new SabrAttestationState();
         this.calls = calls;
         this.track = track;
         final HttpUrl url = HttpUrl.parse(endpoint);
@@ -107,10 +109,12 @@ public final class SabrDataSource extends BaseDataSource {
     }
 
     private SabrDataSource(final SabrDataSource template, final long durationMs,
-                           @Nullable final SabrRenewal renewal) {
+                           @Nullable final SabrRenewal renewal,
+                           final SabrAttestationState attestation) {
         super(true);
         this.durationMs = durationMs;
         this.renewal = renewal;
+        this.attestation = attestation;
         log = template.log;
         proofDiagnostics = template.proofDiagnostics;
         calls = template.calls;
@@ -142,10 +146,15 @@ public final class SabrDataSource extends BaseDataSource {
     }
 
     SabrDataSource forPlayback(final long lengthMs, @Nullable final SabrRenewal refresh) {
+        return forPlayback(lengthMs, refresh, attestation);
+    }
+
+    SabrDataSource forPlayback(final long lengthMs, @Nullable final SabrRenewal refresh,
+                               final SabrAttestationState state) {
         if (lengthMs < 1 || lengthMs > Long.MAX_VALUE / 1000) {
             throw new IllegalArgumentException("Expected a finite SABR duration");
         }
-        return new SabrDataSource(this, lengthMs, refresh);
+        return new SabrDataSource(this, lengthMs, refresh, state);
     }
 
     boolean isAudio() {
@@ -294,9 +303,17 @@ public final class SabrDataSource extends BaseDataSource {
         throw new IOException("Invalid SABR expiry");
     }
 
+    private void checkAttestation() throws ProtectionFailure {
+        if (attestation.requiresAttestation()) {
+            record(SabrLog.Event.ATTESTATION_BLOCKED, requestNumber);
+            throw new ProtectionFailure(new IOException("SABR source requires attestation"), true);
+        }
+    }
+
     private void exchange() throws IOException {
         // Recheck after each server backoff and each seek, before creating the HTTP call.
         checkCancelled();
+        checkAttestation();
         if (active.expired()) {
             if (session.protectionPending()) {
                 throw new ProtectionFailure(new ExpiredSessionException());
@@ -307,9 +324,11 @@ public final class SabrDataSource extends BaseDataSource {
             if (renewal == null || active != this || track.lastModified <= 0) {
                 throw new ExpiredSessionException();
             }
+            checkAttestation();
             record(SabrLog.Event.RENEW, requestNumber);
             final SabrDataSource fresh = renewal.replacement(track.audio);
             checkCancelled();
+            checkAttestation();
             if (!fresh.replaces(this)) {
                 throw new ExpiredSessionException();
             }
@@ -327,13 +346,19 @@ public final class SabrDataSource extends BaseDataSource {
                 .post(new SessionBody(SabrWire.request(track, active.config, active.token,
                         session)))
                 .build();
+        checkAttestation();
         final Call call = active.calls.newCall(request);
         pending = call;
         checkCancelled();
+        // Admission is checked again after a potentially concurrent refusal. Calls already
+        // admitted may finish; no shared lock is held during network I/O.
+        checkAttestation();
         responseBytes = 0;
         response = execute(call);
         checkCancelled();
         if (response.code() == 403) {
+            // A sibling may have received a refusal while this HTTP request was in flight.
+            checkAttestation();
             // Never retry or renew here. Only an initial open may offer a different source.
             throw new ForbiddenException(requestNumber == 0 && active == this ? log : null);
         }
@@ -416,6 +441,7 @@ public final class SabrDataSource extends BaseDataSource {
 
     private void nextResponse() throws IOException {
         closeResponse();
+        checkAttestation();
         if (session.delayMs() > 0) {
             record(SabrLog.Event.SESSION_DELAY_MS, session.delayMs());
         }
@@ -508,6 +534,10 @@ public final class SabrDataSource extends BaseDataSource {
                 nextResponse();
             }
         } catch (final UmpTrackReader.ProtectionException error) {
+            if (error.attestationRequired) {
+                // Share only the explicit terminal requirement, not a pending or accepted state.
+                attestation.requireAttestation();
+            }
             record(SabrLog.Event.READ_FAILED, requestNumber);
             close();
             throw new ProtectionFailure(error, error.attestationRequired);
@@ -517,10 +547,14 @@ public final class SabrDataSource extends BaseDataSource {
             throw new ControlFailure(error);
         } catch (final UmpTrackReader.IncompleteTrackException error) {
             // A clean EOF is not proof of successful media delivery. Do not replay this POST.
+            final boolean required = attestation.requiresAttestation();
             final SabrLog opening = requestNumber == 1 && active == this && !firstBytes
                     ? log : null;
             record(SabrLog.Event.READ_FAILED, requestNumber);
             close();
+            if (required) {
+                throw new ProtectionFailure(error, true);
+            }
             throw new IncompleteTrackException(opening, error);
         } catch (final IOException error) {
             // Do not turn a stalled pending session into a fresh automatic playback attempt.
