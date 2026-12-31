@@ -6,6 +6,7 @@ package org.schabi.newpipe.player.datasource.sabr;
 
 import androidx.annotation.NonNull;
 
+import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.source.CompositeSequenceableLoader;
 import com.google.android.exoplayer2.source.CompositeSequenceableLoaderFactory;
 import com.google.android.exoplayer2.source.SequenceableLoader;
@@ -48,7 +49,17 @@ final class SabrPlayhead implements CompositeSequenceableLoaderFactory, LongSupp
             @Override
             public boolean continueLoading(final long positionUs) {
                 update(positionUs);
-                return delegate.continueLoading(positionUs);
+                // ProgressiveMediaPeriod pauses each loader after preparation. The
+                // default composite can leave a slightly ahead track paused while
+                // its sibling waits for the SABR playhead to advance. Resume both
+                // enabled tracks once per request. Each source paces its own reads.
+                boolean progressed = false;
+                for (final SequenceableLoader loader : loaders) {
+                    if (loader.getNextLoadPositionUs() != C.TIME_END_OF_SOURCE) {
+                        progressed |= loader.continueLoading(positionUs);
+                    }
+                }
+                return progressed;
             }
 
             @Override

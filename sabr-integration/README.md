@@ -421,6 +421,15 @@ at least two minutes without seeking. Compare `playerTimeMs`, `endMs`,
 on both tracks beyond the old boundary, actual player progress, and no
 direct fallback. A later refusal at the same media boundary is still a failure.
 
+### Coordinating the two progressive loaders
+
+After preparation ExoPlayer can leave a track paused when it starts slightly
+ahead of the other track. The other loader can then wait for playback to
+advance while the player waits for the paused track. Each SABR loading
+request wakes every unfinished child once. ExoPlayer still controls when to
+request loading and reports the minimum buffered position. Each track keeps
+its own server backoff and read-ahead target.
+
 ### Real-time offline Android regression
 
 `SabrMp4Test.playsBothTracksPastOneMinuteWithoutRebuffering` uses the
