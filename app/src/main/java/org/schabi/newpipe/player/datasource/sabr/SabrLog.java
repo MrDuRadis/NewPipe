@@ -130,11 +130,14 @@ public final class SabrLog {
     synchronized void request(final boolean audio, final long number, final int itag,
                               final long positionMs, final int segment,
                               final long playerTimeMs, final int targetMs,
-                              @Nullable final PoTokenDiagnostics diagnostics) {
+                              @Nullable final PoTokenDiagnostics diagnostics,
+                              @Nullable final SabrTrackBuffers.Snapshot peer) {
         requests++;
         add(label(audio) + "REQUEST " + number + " itag=" + itag
                 + " endMs=" + positionMs + " lastSegment=" + segment
                 + " playerTimeMs=" + playerTimeMs + " targetMs=" + targetMs
+                + (peer == null ? "" : " peerItag=" + peer.track.itag
+                + " peerEndMs=" + peer.endMs + " peerLastSegment=" + peer.lastSegment)
                 + proof(diagnostics));
     }
 

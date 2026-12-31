@@ -50,29 +50,32 @@ public final class SabrMediaSource {
     static MediaSource create(final long durationMs, final SabrDataSource audio,
                               @Nullable final SabrDataSource video,
                               @Nullable final SabrRenewal renewal, @Nullable final Object tag) {
-        if (!audio.isAudio() || (video != null && !audio.pairsWith(video))) {
+        if (!audio.isAudio()) {
             throw new IllegalArgumentException("Expected matching SABR audio and video");
         }
         final SabrAttestationState attestation = new SabrAttestationState();
         final SabrPlayhead playhead = new SabrPlayhead();
-        final MediaSource sound = single(durationMs, audio, renewal, tag, attestation, playhead);
+        final SabrTrackBuffers buffers = video == null ? null : audio.pairedBuffers(video);
+        final MediaSource sound = single(durationMs, audio, renewal, tag, attestation, playhead,
+                buffers);
         // Keep the same playback clock hook in audio-only mode.
         if (video == null) {
             return new MergingMediaSource(false, false, playhead, sound);
         }
         return new MergingMediaSource(false, false, playhead,
-                single(durationMs, video, renewal, tag, attestation, playhead), sound);
+                single(durationMs, video, renewal, tag, attestation, playhead, buffers), sound);
     }
 
     private static MediaSource single(final long durationMs, final SabrDataSource source,
                                       @Nullable final SabrRenewal renewal,
                                       @Nullable final Object tag,
                                       final SabrAttestationState attestation,
-                                      final SabrPlayhead playhead) {
+                                      final SabrPlayhead playhead,
+                                      @Nullable final SabrTrackBuffers buffers) {
         final TimelineIndex index = new TimelineIndex(durationMs);
         final int type = source.isAudio() ? C.TRACK_TYPE_AUDIO : C.TRACK_TYPE_VIDEO;
         return new ProgressiveMediaSource.Factory(
-                () -> source.forPlayback(durationMs, renewal, attestation, playhead),
+                () -> source.forPlayback(durationMs, renewal, attestation, playhead, buffers),
                 playerId -> new Mp4Reader(index, type))
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(0) {
                     @Override

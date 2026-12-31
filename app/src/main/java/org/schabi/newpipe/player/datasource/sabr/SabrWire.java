@@ -233,10 +233,11 @@ final class SabrWire {
 
     static byte[] request(final SabrTrack track, final byte[] config, final byte[] token,
                           final SabrSession session, final long playerTimeMs) throws IOException {
-        if (config.length == 0 || token.length == 0) {
-            throw new IOException("Missing SABR configuration or token");
-        }
-        final byte[] format = encode(out -> {
+        return request(track, config, token, session, playerTimeMs, null);
+    }
+
+    private static byte[] formatId(final SabrTrack track) throws IOException {
+        return encode(out -> {
             out.writeInt32(1, track.itag);
             if (track.lastModified > 0) {
                 out.writeUInt64(2, track.lastModified);
@@ -245,6 +246,32 @@ final class SabrWire {
                 out.writeString(3, track.xtags);
             }
         });
+    }
+
+    private static byte[] range(final byte[] format, final long startMs, final long endMs,
+                                final int firstSegment, final int lastSegment) throws IOException {
+        return encode(range -> {
+            range.writeByteArray(1, format);
+            range.writeInt64(2, startMs);
+            range.writeInt64(3, endMs - startMs);
+            range.writeInt32(4, firstSegment);
+            range.writeInt32(5, lastSegment);
+            range.writeByteArray(6, encode(time -> {
+                time.writeInt64(1, startMs);
+                time.writeInt64(2, endMs - startMs);
+                time.writeInt32(3, 1000);
+            }));
+        });
+    }
+
+    static byte[] request(final SabrTrack track, final byte[] config, final byte[] token,
+                          final SabrSession session, final long playerTimeMs,
+                          final SabrTrackBuffers.Snapshot peer) throws IOException {
+        if (config.length == 0 || token.length == 0) {
+            throw new IOException("Missing SABR configuration or token");
+        }
+        final byte[] format = formatId(track);
+        final byte[] companion = peer == null ? null : formatId(peer.track);
         final byte[] client = encode(out -> {
             out.writeInt32(16, track.clientId);
             out.writeString(17, track.clientVersion);
@@ -257,22 +284,26 @@ final class SabrWire {
             if (session.initialized()) {
                 out.writeByteArray(2, format);
             }
+            if (peer != null && peer.lastSegment > 0) {
+                out.writeByteArray(2, companion);
+            }
             if (session.lastSegment() > 0) {
-                out.writeByteArray(3, encode(range -> {
-                    range.writeByteArray(1, format);
-                    range.writeInt64(2, session.startMs());
-                    range.writeInt64(3, session.endMs() - session.startMs());
-                    range.writeInt32(4, session.firstSegment());
-                    range.writeInt32(5, session.lastSegment());
-                    range.writeByteArray(6, encode(time -> {
-                        time.writeInt64(1, session.startMs());
-                        time.writeInt64(2, session.endMs() - session.startMs());
-                        time.writeInt32(3, 1000);
-                    }));
-                }));
+                out.writeByteArray(3, range(format, session.startMs(), session.endMs(),
+                        session.firstSegment(), session.lastSegment()));
+            }
+            if (peer != null && peer.lastSegment > 0) {
+                out.writeByteArray(3, range(companion, peer.startMs(), peer.endMs(),
+                        peer.firstSegment, peer.lastSegment));
             }
             out.writeByteArray(5, config);
-            out.writeByteArray(track.audio ? 16 : 17, format);
+            // The enabled track mask still requests only this loader's media.
+            // Fields 16 and 17 describe the player's actual audio/video selection.
+            if (track.audio || peer != null) {
+                out.writeByteArray(16, track.audio ? format : companion);
+            }
+            if (!track.audio || peer != null) {
+                out.writeByteArray(17, track.audio ? companion : format);
+            }
             out.writeByteArray(19, encode(context -> {
                 context.writeByteArray(1, client);
                 context.writeByteArray(2, token);

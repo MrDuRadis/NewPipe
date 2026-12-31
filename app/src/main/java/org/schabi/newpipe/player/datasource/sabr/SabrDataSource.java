@@ -82,6 +82,8 @@ public final class SabrDataSource extends BaseDataSource {
     private final SabrAttestationState attestation;
     private SabrDataSource active = this;
     private SabrSession session;
+    @Nullable private final SabrTrackBuffers buffers;
+    @Nullable private volatile SabrTrackBuffers.Open publication;
     private long requestNumber;
     @Nullable private SabrLog log;
     @Nullable private PoTokenDiagnostics proofDiagnostics;
@@ -111,6 +113,7 @@ public final class SabrDataSource extends BaseDataSource {
         this.nowMs = nowMs;
         this.durationMs = 0;
         playhead = null;
+        buffers = null;
         renewal = null;
         attestation = new SabrAttestationState();
         this.calls = calls;
@@ -136,8 +139,10 @@ public final class SabrDataSource extends BaseDataSource {
     private SabrDataSource(final SabrDataSource template, final long durationMs,
                            @Nullable final SabrRenewal renewal,
                            final SabrAttestationState attestation,
-                           @Nullable final LongSupplier playhead) {
+                           @Nullable final LongSupplier playhead,
+                           @Nullable final SabrTrackBuffers buffers) {
         super(true);
+        this.buffers = buffers;
         this.playhead = playhead;
         this.durationMs = durationMs;
         this.renewal = renewal;
@@ -184,14 +189,28 @@ public final class SabrDataSource extends BaseDataSource {
     SabrDataSource forPlayback(final long lengthMs, @Nullable final SabrRenewal refresh,
                                final SabrAttestationState state,
                                @Nullable final LongSupplier position) {
+        return forPlayback(lengthMs, refresh, state, position, null);
+    }
+
+    SabrDataSource forPlayback(final long lengthMs, @Nullable final SabrRenewal refresh,
+                               final SabrAttestationState state,
+                               @Nullable final LongSupplier position,
+                               @Nullable final SabrTrackBuffers paired) {
         if (lengthMs < 1 || lengthMs > Long.MAX_VALUE / 1000) {
             throw new IllegalArgumentException("Expected a finite SABR duration");
         }
-        return new SabrDataSource(this, lengthMs, refresh, state, position);
+        return new SabrDataSource(this, lengthMs, refresh, state, position, paired);
     }
 
     boolean isAudio() {
         return track.audio;
+    }
+
+    SabrTrackBuffers pairedBuffers(final SabrDataSource video) {
+        if (!pairsWith(video)) {
+            throw new IllegalArgumentException("Expected matching SABR audio and video");
+        }
+        return new SabrTrackBuffers(track, video.track);
     }
 
     boolean pairsWith(final SabrDataSource video) {
@@ -432,6 +451,7 @@ public final class SabrDataSource extends BaseDataSource {
             record(SabrLog.Event.POLICY_STALLED, playerTimeMs);
             throw new ProtectionFailure(new IOException("No SABR playback progress"));
         }
+        final var peer = publication == null ? null : publication.peer(playerTimeMs);
         final SabrCallTrace trace = new SabrCallTrace();
         final Request request = new Request.Builder()
                 .tag(SabrCallTrace.class, trace)
@@ -439,7 +459,7 @@ public final class SabrDataSource extends BaseDataSource {
                 .header("Accept", UMP)
                 .header("Accept-Encoding", "identity")
                 .post(new SessionBody(SabrWire.request(track, active.config, active.token,
-                        session, playerTimeMs)))
+                        session, playerTimeMs, peer)))
                 .build();
         checkAttestation();
         final Call call = callsForOpen().newCall(request);
@@ -450,7 +470,7 @@ public final class SabrDataSource extends BaseDataSource {
         checkAttestation();
         responseBytes = 0;
         requestStartedNanos = System.nanoTime();
-        response = execute(call, playerTimeMs, trace);
+        response = execute(call, playerTimeMs, trace, peer);
         checkCancelled();
         if (response.code() == 403) {
             // A sibling may have received a refusal while this HTTP request was in flight.
@@ -472,12 +492,13 @@ public final class SabrDataSource extends BaseDataSource {
     }
 
     private Response execute(final Call call, final long playerTimeMs,
-                             final SabrCallTrace trace) throws IOException {
+                             final SabrCallTrace trace,
+                             @Nullable final SabrTrackBuffers.Snapshot peer) throws IOException {
         if (log == null || !log.enabled()) {
             return call.execute();
         }
         log.request(track.audio, requestNumber, track.itag, session.endMs(), session.lastSegment(),
-                playerTimeMs, session.targetMs(), active.proofDiagnostics);
+                playerTimeMs, session.targetMs(), active.proofDiagnostics, peer);
         final long start = requestStartedNanos;
         final Response result;
         try {
@@ -654,6 +675,7 @@ public final class SabrDataSource extends BaseDataSource {
         }
         cancelled = new CountDownLatch(1);
         session = new SabrSession(track, spec.position);
+        publication = buffers == null ? null : buffers.open(track, spec.position);
         firstBytes = false;
         record(SabrLog.Event.OPEN, spec.position);
         requestNumber = 0;
@@ -693,7 +715,14 @@ public final class SabrDataSource extends BaseDataSource {
                     }
                     bytesTransferred(count);
                 }
-                if (count != C.RESULT_END_OF_INPUT || session.complete()) {
+                if (count != C.RESULT_END_OF_INPUT) {
+                    return count;
+                }
+                // Only expose selected segments once this response has ended cleanly.
+                if (publication != null) {
+                    publication.publish(session);
+                }
+                if (session.complete()) {
                     return count;
                 }
                 nextResponse();
@@ -741,6 +770,10 @@ public final class SabrDataSource extends BaseDataSource {
 
     /** Interrupt a blocked HTTP exchange from another thread. */
     public void cancel() {
+        final var open = publication;
+        if (open != null) {
+            open.close();
+        }
         final CountDownLatch latch = cancelled;
         if (latch != null) {
             latch.countDown();
@@ -768,6 +801,10 @@ public final class SabrDataSource extends BaseDataSource {
 
     @Override
     public void close() {
+        if (publication != null) {
+            publication.close();
+            publication = null;
+        }
         closeResponse();
         if (trackClient != null) {
             trackClient.connectionPool().evictAll();

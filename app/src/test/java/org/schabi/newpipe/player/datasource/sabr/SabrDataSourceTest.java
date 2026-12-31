@@ -428,6 +428,123 @@ public final class SabrDataSourceTest {
         verify(active).continueLoading(1000000L);
     }
 
+    private static List<byte[]> messages(final byte[] body, final int field) throws IOException {
+        final var values = new ArrayList<byte[]>();
+        final var input = CodedInputStream.newInstance(body);
+        while (!input.isAtEnd()) {
+            final int tag = input.readTag();
+            if (tag == (field << 3 | 2)) {
+                values.add(input.readByteArray());
+            } else {
+                SabrWire.skip(input, tag);
+            }
+        }
+        return values;
+    }
+
+    @Test
+    public void videoReportsOnlyFinishedAudioFromTheSameOpenPosition() throws IOException {
+        final var audioScript = new Script(join(initial(1), timedSegment(1, 0, 69892)));
+        final var sound = source(audioScript);
+        final var videoScript = new Script(bytes(1), bytes(1), bytes(1), bytes(1));
+        final var picture = new SabrDataSource(ENDPOINT,
+                new SabrTrack("v", 298, 7, "variant", false, 1, "x"),
+                bytes(5), bytes(6), videoScript);
+        final var log = new SabrLog(null, false);
+        picture.attachLog(log);
+        final var state = new SabrAttestationState();
+        final var pair = sound.pairedBuffers(picture);
+        final var audio = sound.forPlayback(120000, null, state, () -> 0L, pair);
+        final var video = picture.forPlayback(120000, null, state, () -> 0L, pair);
+        audio.open(spec());
+        video.open(spec());
+        video.close();
+        assertTrue(messages(videoScript.body(0), 3).isEmpty());
+        assertEquals(298, numericField(messageField(audioScript.body(0), 17), 1));
+        assertEquals(7, numericField(messageField(audioScript.body(0), 17), 2));
+        assertArrayEquals(bytes(11, 1), drain(audio));
+        video.open(spec());
+        video.close();
+        final byte[] body = videoScript.body(1);
+        assertEquals(2, numericField(messageField(body, 1), 40));
+        assertEquals(42, numericField(messageField(body, 16), 1));
+        assertEquals(298, numericField(messageField(body, 17), 1));
+        assertEquals(1, messages(body, 2).size());
+        assertEquals(42, numericField(messageField(body, 2), 1));
+        assertEquals(1, messages(body, 3).size());
+        final byte[] range = messageField(body, 3);
+        assertEquals(42, numericField(messageField(range, 1), 1));
+        assertEquals(69892, numericField(range, 3));
+        assertTrue(log.snapshot().contains("peerItag=42 peerEndMs=69892 peerLastSegment=1"));
+        video.open(spec().subrange(5000));
+        video.close();
+        assertTrue(messages(videoScript.body(2), 3).isEmpty());
+        audio.cancel();
+        video.open(spec());
+        video.close();
+        audio.close();
+        assertTrue(messages(videoScript.body(3), 2).isEmpty());
+        assertTrue(messages(videoScript.body(3), 3).isEmpty());
+        assertEquals(42, numericField(messageField(videoScript.body(3), 16), 1));
+    }
+
+    @Test
+    public void audioSendsTwoDistinctRangesWithoutChangingTheRequestedTrack() throws IOException {
+        final var soundScript = new Script(join(initial(2), segment(1, 0, 12)), segment(2, 10, 13));
+        final var sound = source(soundScript);
+        final var videoScript = new Script(bytes(42, 9, 10, 1, 'v', 18, 2, 8, 43, 32, 1,
+                20, 11, 8, 1, 18, 1, 'v', 24, 43, 64, 1, 112, 1, 21, 2, 1, 11, 22, 1, 1,
+                20, 15, 8, 2, 18, 1, 'v', 24, 43, 72, 1, 88, 0, 96, 17, 112, 1,
+                21, 2, 2, 12, 22, 1, 2));
+        final var picture = new SabrDataSource(ENDPOINT,
+                new SabrTrack("v", 43, 0, "", false, 1, "x"), bytes(5), bytes(6), videoScript);
+        final var state = new SabrAttestationState();
+        final var pair = sound.pairedBuffers(picture);
+        final var audio = sound.forPlayback(20, null, state, () -> 5L, pair);
+        final var video = picture.forPlayback(20, null, state, () -> 5L, pair);
+        video.open(spec());
+        assertArrayEquals(bytes(11, 12), drain(video));
+        audio.open(spec());
+        assertArrayEquals(bytes(11, 12, 13), drain(audio));
+        audio.close();
+        video.close();
+        final byte[] body = soundScript.body(1);
+        assertEquals(1, numericField(messageField(body, 1), 40));
+        assertEquals(2, messages(body, 2).size());
+        final var ranges = messages(body, 3);
+        assertEquals(2, ranges.size());
+        assertEquals(42, numericField(messageField(ranges.get(0), 1), 1));
+        assertEquals(10, numericField(ranges.get(0), 3));
+        assertEquals(43, numericField(messageField(ranges.get(1), 1), 1));
+        assertEquals(17, numericField(ranges.get(1), 3));
+    }
+
+    @Test
+    public void ignoresExpiredAndSupersededPeerRanges() throws IOException {
+        final var picture = new SabrTrack("v", 43, 0, "", false, 1, "x");
+        final var pair = new SabrTrackBuffers(AUDIO, picture);
+        final var audio = pair.open(AUDIO, 0);
+        final var video = pair.open(picture, 0);
+        final var session = new SabrSession(AUDIO);
+        session.metadata(bytes(10, 1, 'v', 18, 2, 8, 42, 32, 1));
+        session.start(SabrWire.header(bytes(8, 1, 18, 1, 'v', 24, 42, 64, 1, 112, 1)));
+        session.finish();
+        session.start(SabrWire.header(bytes(8, 2, 18, 1, 'v', 24, 42, 72, 1,
+                88, 0, 96, 10, 112, 1)));
+        session.finish();
+        audio.publish(session);
+        assertEquals(10, video.peer(9).endMs);
+        assertEquals(0, video.peer(10).endMs);
+        final var next = pair.open(AUDIO, 0);
+        audio.publish(session);
+        assertEquals(0, video.peer(0).endMs);
+        next.publish(session);
+        audio.close();
+        assertEquals(10, video.peer(0).endMs);
+        next.close();
+        assertEquals(0, video.peer(0).endMs);
+    }
+
     @Test
     public void reportsOnePlayheadWithDifferentAudioAndVideoBufferEnds() throws IOException {
         final var position = new SabrPlayhead();
