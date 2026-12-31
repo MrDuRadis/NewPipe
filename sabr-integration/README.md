@@ -434,13 +434,16 @@ not contact YouTube or measure server acceptance.
 
 ### UMP routing
 
-A control-only response may include [SabrRedirect](https://github.com/LuanRT/googlevideo/blob/407a418cf23d2a17fb82d32ca3b04a8bc0521bb0/protos/video_streaming/sabr_redirect.proto)
-(part 43). After a clean response boundary, the next numbered request uses
-the validated HTTPS Googlevideo playback URL for that track. The existing
-session, backoff, protection state and original expiry still apply. The
-route resets on close or renewal. Repeated routes, more than three hops,
-mixed media and redirects, and invalid destinations are terminal. Look for
-`outcome=REDIRECT` or `REDIRECT_REJECTED` in the log. URLs are never logged.
+A response may include [SabrRedirect](https://github.com/LuanRT/googlevideo/blob/407a418cf23d2a17fb82d32ca3b04a8bc0521bb0/protos/video_streaming/sabr_redirect.proto)
+(part 43) alongside format metadata (42) or media. The reader keeps
+validating metadata and consuming media until EOF. All open segments must
+have an end marker. If playback needs more data, the next numbered request
+uses the validated HTTPS Googlevideo playback URL for that track. Completed
+ranges, session state, backoff, protection state and original expiry still
+apply. The route resets on close or renewal. Repeated routes, more than
+three hops and invalid destinations are terminal. Look for `outcome=REDIRECT`
+or `REDIRECT_REJECTED` with a fixed `redirectReason` in the log. URLs are
+never logged.
 
 ### Manual YouTube playback check
 
