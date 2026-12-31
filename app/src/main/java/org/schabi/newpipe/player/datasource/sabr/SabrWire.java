@@ -292,7 +292,7 @@ final class SabrWire {
                         session.firstSegment(), session.lastSegment()));
             }
             if (peer != null && peer.lastSegment > 0) {
-                out.writeByteArray(3, range(companion, peer.startMs(), peer.endMs(),
+                out.writeByteArray(3, range(companion, peer.startMs, peer.endMs,
                         peer.firstSegment, peer.lastSegment));
             }
             out.writeByteArray(5, config);
