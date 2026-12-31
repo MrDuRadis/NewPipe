@@ -194,7 +194,11 @@ jobs:
           api-level: ${{ matrix.api-level }}
           target: ${{ matrix.target }}
           arch: ${{ matrix.arch }}
-          script: ./gradlew connectedCheck --stacktrace
+          script: |
+            ./gradlew connectedCheck --stacktrace
+            if [ "$SABR_PREFLIGHT" = "true" ]; then PROBE_MODE=offline python3 sabr-integration/run-playback-probe.py; fi
+        env:
+          SABR_PREFLIGHT: ${{ github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android' && matrix.api-level == 35 }}
 
       - name: Verify the SABR playback tests on this fork
         if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
@@ -243,13 +247,10 @@ jobs:
           path: app/build/reports/androidTests/connected/**
 
   sabr-probe:
-    name: SABR probe (${{ github.event_name == 'workflow_dispatch' && 'YouTube' || 'offline' }})
+    name: SABR probe (YouTube)
     if: >-
-      github.repository == 'MrDuRadis/NewPipe' &&
-      ((github.event_name == 'pull_request' && github.head_ref == 'experiment/sabr-android' &&
-      github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/experiment/sabr-android' && inputs.sabr_live_video_id != ''))
+      github.repository == 'MrDuRadis/NewPipe' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/experiment/sabr-android' && inputs.sabr_live_video_id != ''
     runs-on: ubuntu-latest
     timeout-minutes: 22
     permissions:
@@ -288,7 +289,7 @@ jobs:
       - name: Run one isolated playback probe
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          PROBE_MODE: ${{ github.event_name == 'workflow_dispatch' && 'live' || 'offline' }}
+          PROBE_MODE: live
           PROBE_VIDEO_ID: ${{ inputs.sabr_live_video_id || '' }}
         with:
           api-level: 35
