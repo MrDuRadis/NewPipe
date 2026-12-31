@@ -459,10 +459,10 @@ A live dispatch selects only the YouTube job. It uses the app's registered
 provider and WEB resolver, with no account, direct fallback or automatic
 second attempt. A pass requires at least 90 seconds of playback, no return
 to buffering after READY, both tracks selected and new decoded audio and
-video output in the final two seconds. The offline preflight uses four
-seconds and a local media source with an eight-second startup buffer.
-The live player uses the standard startup settings. An offline PASS cannot
-certify YouTube.
+video output in the final two seconds. Both modes use standard player startup settings.
+The four-second offline preflight uses a 64×64 surface and 12.288 s of
+local media, below the 15 s pacing target. The separate 69.632 s test
+covers paced loading. An offline PASS cannot certify YouTube.
 
 Only a categorical result and playback position are exported by the runner.
 `EXTRACTION_*` classifies failures before source selection by exception type
