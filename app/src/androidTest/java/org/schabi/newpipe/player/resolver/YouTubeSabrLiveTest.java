@@ -27,6 +27,15 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.extractor.ServiceList;
+import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException;
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
+import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException;
+import org.schabi.newpipe.extractor.exceptions.HttpResponseException;
+import org.schabi.newpipe.extractor.exceptions.PaidContentException;
+import org.schabi.newpipe.extractor.exceptions.ParsingException;
+import org.schabi.newpipe.extractor.exceptions.PrivateContentException;
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException;
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException;
 import org.schabi.newpipe.extractor.services.youtube.extractors.WebSabrSession;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamType;
@@ -37,8 +46,12 @@ import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.util.ListHelper;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.net.ssl.SSLException;
 
 /** The live path is only entered for an explicit, validated instrumentation request. */
 @RunWith(AndroidJUnit4.class)
@@ -95,12 +108,52 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
         }
     }
 
+    // StreamInfo may wrap a specific provider failure in ContentNotAvailableException.
+    // Read types only. Exception messages may contain URLs or session identifiers.
+    static String extractionFailure(final Throwable error) {
+        String fallback = "EXTRACTION_FAILED";
+        Throwable cause = error;
+        for (int depth = 0; cause != null && depth < 8; depth++) {
+            if (cause instanceof SignInConfirmNotBotException) {
+                return "EXTRACTION_SIGN_IN_VERIFICATION";
+            } else if (cause instanceof ReCaptchaException) {
+                return "EXTRACTION_CAPTCHA";
+            } else if (cause instanceof GeographicRestrictionException) {
+                return "EXTRACTION_REGION";
+            } else if (cause instanceof AgeRestrictedContentException) {
+                return "EXTRACTION_AGE";
+            } else if (cause instanceof PrivateContentException) {
+                return "EXTRACTION_PRIVATE";
+            } else if (cause instanceof PaidContentException) {
+                return "EXTRACTION_PAID";
+            } else if (cause instanceof HttpResponseException) {
+                return "EXTRACTION_HTTP";
+            } else if (cause instanceof SocketTimeoutException) {
+                return "EXTRACTION_TIMEOUT";
+            } else if (cause instanceof UnknownHostException) {
+                return "EXTRACTION_DNS";
+            } else if (cause instanceof SSLException) {
+                return "EXTRACTION_TLS";
+            } else if (cause instanceof IOException) {
+                fallback = "EXTRACTION_IO";
+            } else if (cause instanceof StreamInfo.StreamExtractException) {
+                fallback = "EXTRACTION_STREAMS";
+            } else if (cause instanceof ParsingException) {
+                fallback = "EXTRACTION_PARSING";
+            } else if (cause instanceof ContentNotAvailableException) {
+                fallback = "EXTRACTION_UNAVAILABLE";
+            }
+            cause = cause.getCause();
+        }
+        return fallback;
+    }
+
     private MediaSource resolve(final String id) {
         final StreamInfo info;
         try {
             info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=" + id);
         } catch (final Exception error) {
-            result = error instanceof IOException ? "EXTRACTION_IO" : "EXTRACTION_FAILED";
+            result = extractionFailure(error);
             return null;
         }
         if (!id.equals(info.getId()) || info.getStreamType() != StreamType.VIDEO_STREAM

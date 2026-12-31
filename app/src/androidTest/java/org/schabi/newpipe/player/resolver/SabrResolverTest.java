@@ -24,6 +24,9 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.schabi.newpipe.R;
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
+import org.schabi.newpipe.extractor.exceptions.HttpResponseException;
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException;
 import org.schabi.newpipe.extractor.services.youtube.extractors.WebSabrSession;
 import org.schabi.newpipe.extractor.services.youtube.stream.Itag;
 import org.schabi.newpipe.extractor.services.youtube.stream.SabrData;
@@ -53,6 +56,7 @@ import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.player.ui.VideoQualityMenu;
 import org.schabi.newpipe.util.InfoCache;
 
+import java.net.UnknownHostException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -79,6 +83,20 @@ public final class SabrResolverTest {
     @After
     public void restore() {
         enable(previous);
+    }
+
+    @Test
+    public void liveProbeReportsOnlyTheExtractionCategory() {
+        final String sensitive = "https://private.invalid/watch?token=redacted";
+        assertEquals("EXTRACTION_SIGN_IN_VERIFICATION",
+                YouTubeSabrLiveTest.extractionFailure(new ContentNotAvailableException(sensitive,
+                        new SignInConfirmNotBotException(sensitive))));
+        assertEquals("EXTRACTION_HTTP",
+                YouTubeSabrLiveTest.extractionFailure(new HttpResponseException(sensitive)));
+        assertEquals("EXTRACTION_DNS", YouTubeSabrLiveTest.extractionFailure(
+                new IllegalStateException(sensitive, new UnknownHostException(sensitive))));
+        assertEquals("EXTRACTION_FAILED",
+                YouTubeSabrLiveTest.extractionFailure(new IllegalStateException(sensitive)));
     }
 
     private static Itag itag(final int id) {
