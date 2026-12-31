@@ -247,7 +247,7 @@ public final class SabrDataSourceTest {
         assertEquals(ENDPOINT + "&rn=1", script.requests.get(1).url().toString());
         // Position, initialization, buffered range, config, selected track and context.
         assertArrayEquals(bytes(
-                10, 6, 224, 1, 10, 192, 2, 1,
+                10, 6, 224, 1, 0, 192, 2, 1,
                 18, 2, 8, 42,
                 26, 21, 10, 2, 8, 42, 16, 0, 24, 10, 32, 1, 40, 1,
                 50, 7, 8, 0, 16, 10, 24, 232, 7,
@@ -353,6 +353,125 @@ public final class SabrDataSourceTest {
             SabrWire.skip(input, tag);
         }
         throw new AssertionError("Missing fixture field " + field);
+    }
+
+    private static long numericField(final byte[] message, final int field) throws IOException {
+        final CodedInputStream input = CodedInputStream.newInstance(message);
+        while (!input.isAtEnd()) {
+            final int tag = input.readTag();
+            if (tag == (field << 3)) {
+                return input.readInt64();
+            }
+            SabrWire.skip(input, tag);
+        }
+        throw new AssertionError("Missing number " + field);
+    }
+
+    @Test
+    public void tracksExoPlayerPositionAcrossPauseSeekAndPreroll() {
+        final var position = new SabrPlayhead();
+        final var loader = position.createCompositeSequenceableLoader();
+        assertEquals(-1, position.getAsLong());
+        loader.continueLoading(6123999);
+        assertEquals(6123, position.getAsLong());
+        loader.reevaluateBuffer(6123999);
+        assertEquals(6123, position.getAsLong());
+        loader.reevaluateBuffer(1234000);
+        assertEquals(1234, position.getAsLong());
+        loader.continueLoading(-400);
+        assertEquals(-1, position.getAsLong());
+    }
+
+    @Test
+    public void reportsOnePlayheadWithDifferentAudioAndVideoBufferEnds() throws IOException {
+        final var position = new SabrPlayhead();
+        final var loader = position.createCompositeSequenceableLoader();
+        loader.reevaluateBuffer(6123000);
+        for (final boolean audio : new boolean[]{true, false}) {
+            final long end = audio ? 59907 : 62095;
+            final var script = new Script(join(initial(2), timedSegment(1, 0, end)),
+                    timedSegment(2, end, 10000));
+            final var track = new SabrTrack("v", 42, 0, "", audio, 1, "x");
+            final var source = new SabrDataSource(ENDPOINT, track, bytes(5), bytes(6), script)
+                    .forPlayback(end + 10000, null, new SabrAttestationState(), position);
+            source.open(spec());
+            assertArrayEquals(bytes(11, 1, 2), drain(source));
+            source.close();
+            assertEquals(0, numericField(messageField(script.body(0), 1), 28));
+            assertEquals(6123, numericField(messageField(script.body(1), 1), 28));
+            assertEquals(end, numericField(messageField(script.body(1), 3), 3));
+        }
+    }
+
+    @Test
+    public void usesTrackSpecificTargetsAndLimitsTheWaitToTheRemainingBudget()
+            throws IOException {
+        // Audio 15 s, video 17 s, maximum interval 8 s.
+        final byte[] policy = bytes(8, 152, 117, 16, 232, 132, 1, 24, 192, 62);
+        for (final boolean audio : new boolean[]{true, false}) {
+            final var track = new SabrTrack("v", 42, 0, "", audio, 1, "x");
+            final var session = new SabrSession(track);
+            session.policy(policy);
+            assertEquals(0, session.readaheadWaitMs(0, 0));
+            session.metadata(bytes(10, 1, 'v', 18, 2, 8, 42, 32, 2));
+            session.start(SabrWire.header(bytes(8, 1, 18, 1, 'v', 24, 42, 64, 1, 112, 1)));
+            session.finish();
+            session.start(SabrWire.header(bytes(8, 2, 18, 1, 'v', 24, 42, 72, 1,
+                    88, 0, 96, 160, 156, 1, 112, 1)));
+            session.finish();
+            assertEquals(audio ? 5000 : 3000, session.readaheadWaitMs(0, 0));
+            assertEquals(300, session.readaheadWaitMs(0, 7700));
+            assertEquals(0, session.readaheadWaitMs(0, 8100));
+            assertEquals(0, session.readaheadWaitMs(6000, 0));
+            session.beginResponse();
+            assertEquals(0, session.targetMs());
+            session.policy(policy);
+            assertEquals(0, session.readaheadWaitMs(0, 0));
+        }
+    }
+
+    @Test
+    public void readaheadStopsUntilProgressOrCancellationWithoutHoldingTheResponse()
+            throws Exception {
+        for (final boolean cancel : new boolean[]{false, true}) {
+            final var script = new Script(join(bytes(35, 7, 8, 152, 117, 24, 224, 212, 3),
+                    initial(2), timedSegment(1, 0, 20000)), timedSegment(2, 20000, 10000));
+            final var position = new AtomicLong();
+            final var sampled = new CountDownLatch(3);
+            final var source = source(script).forPlayback(30000, null,
+                    new SabrAttestationState(), () -> {
+                        sampled.countDown();
+                        return position.get();
+                    });
+            final var executor = Executors.newSingleThreadExecutor();
+            try {
+                source.open(spec());
+                final var pending = executor.submit(() -> {
+                    if (cancel) {
+                        assertThrows(InterruptedIOException.class, () -> drain(source));
+                    } else {
+                        assertArrayEquals(bytes(11, 1, 2), drain(source));
+                    }
+                    return null;
+                });
+                assertTrue(sampled.await(5, TimeUnit.SECONDS));
+                assertEquals(1, script.requests.size());
+                if (cancel) {
+                    source.cancel();
+                } else {
+                    position.set(5500);
+                }
+                pending.get(5, TimeUnit.SECONDS);
+                assertEquals(cancel ? 1 : 2, script.requests.size());
+                if (!cancel) {
+                    assertEquals(5500, numericField(messageField(script.body(1), 1), 28));
+                }
+            } finally {
+                source.cancel();
+                executor.shutdownNow();
+                source.close();
+            }
+        }
     }
 
     @Test
@@ -901,7 +1020,7 @@ public final class SabrDataSourceTest {
         first[4] = 25;
         assertArrayEquals(first, script.body(0));
         assertArrayEquals(bytes(
-                10, 6, 224, 1, 30, 192, 2, 1,
+                10, 6, 224, 1, 25, 192, 2, 1,
                 18, 2, 8, 42,
                 26, 21, 10, 2, 8, 42, 16, 20, 24, 10, 32, 3, 40, 3,
                 50, 7, 8, 20, 16, 10, 24, 232, 7,
@@ -1118,7 +1237,11 @@ public final class SabrDataSourceTest {
                 assertEquals(10, body.readTag());
                 final CodedInputStream state = CodedInputStream.newInstance(body.readByteArray());
                 assertEquals(224, state.readTag());
-                assertEquals(i * 10000L, state.readInt64());
+                // The offline reader drains without advancing an actual player.
+                assertEquals(0, state.readInt64());
+                if (i > 0) {
+                    assertEquals(i * 10000L, numericField(messageField(script.body(i), 3), 3));
+                }
             }
         } finally {
             source.close();
@@ -1168,7 +1291,7 @@ public final class SabrDataSourceTest {
         assertEquals(ENDPOINT + "&expire=110&rn=0", second.requests.get(0).url().toString());
         // Retain the completed range, use only the replacement config and token, drop cookie 77.
         assertArrayEquals(bytes(
-                10, 6, 224, 1, 10, 192, 2, 1,
+                10, 6, 224, 1, 0, 192, 2, 1,
                 18, 4, 8, 42, 16, 7,
                 26, 23, 10, 4, 8, 42, 16, 7, 16, 0, 24, 10, 32, 1, 40, 1,
                 50, 7, 8, 0, 16, 10, 24, 232, 7,

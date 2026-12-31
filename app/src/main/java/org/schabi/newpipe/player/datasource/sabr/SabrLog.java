@@ -21,7 +21,7 @@ public final class SabrLog {
         OPEN, BAD_TYPE, OPEN_FAILED, READ_FAILED, FIRST_BYTES, RENEW,
         DIRECT_FALLBACK, DIRECT_RESOLVE, RECOVERY_UNAVAILABLE, RECOVERY_TOO_LATE,
         TRACK_BYTES, SESSION_DELAY_MS, ATTACHED, PLAY_REQUESTED, PAUSE_REQUESTED,
-        PLAYING, NOT_PLAYING, ATTESTATION_BLOCKED
+        PLAYING, NOT_PLAYING, ATTESTATION_BLOCKED, READAHEAD_WAIT_MS
     }
 
     enum BodyType {
@@ -129,10 +129,13 @@ public final class SabrLog {
 
     synchronized void request(final boolean audio, final long number, final int itag,
                               final long positionMs, final int segment,
+                              final long playerTimeMs, final int targetMs,
                               @Nullable final PoTokenDiagnostics diagnostics) {
         requests++;
         add(label(audio) + "REQUEST " + number + " itag=" + itag
-                + " endMs=" + positionMs + " lastSegment=" + segment + proof(diagnostics));
+                + " endMs=" + positionMs + " lastSegment=" + segment
+                + " playerTimeMs=" + playerTimeMs + " targetMs=" + targetMs
+                + proof(diagnostics));
     }
 
     synchronized void response(final boolean audio, final long number, final int code,

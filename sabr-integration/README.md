@@ -396,3 +396,27 @@ an explicit status 3. Neither should trigger a generic player reload.
 A sibling that encounters a network failure after a known refusal retains
 the source's terminal decision. Ordinary timeouts outside these states and
 explicit loader cancellation keep their original error types.
+
+### Playback position and delivery cadence
+
+The loader previously used the last downloaded segment's end as the player's
+position. In the 36a1 report the video buffer reached 62,095 ms just over
+six seconds after playback began. The actual position was not sampled at
+that request. The [public client state schema](https://github.com/LuanRT/googlevideo/blob/main/protos/video_streaming/client_abr_state.proto)
+describes player time separately from the buffered ranges.
+
+A source-local clock now observes ExoPlayer's period position on the playback
+thread. Audio and video read the same clock, including after pauses and seeks.
+The requested start is used on open and when no valid sample is available.
+Completed segment ranges retain their own timestamps. For each completed
+media response with a valid track-specific read-ahead target and maximum
+request interval, the loader waits for playback to catch up. This wait is
+interruptible and capped by the remaining interval and a local 30 s bound.
+Explicit server backoff is preserved. Neither approval nor rejection is
+inferred from timing.
+
+For a device test, enable WEB SABR in this preview and play the same VOD for
+at least two minutes without seeking. Compare `playerTimeMs`, `endMs`,
+`targetMs` and `READAHEAD_WAIT_MS` in Copy SABR log. Check for complete media
+on both tracks beyond the old boundary, actual player progress, and no
+direct fallback. A later refusal at the same media boundary is still a failure.

@@ -25,11 +25,15 @@ final class SabrSession {
     private long startMs;
     private int lastSegment;
     private boolean initialized;
+    private final long requestedMs;
     private long endMs;
+    private int targetMs;
+    private int maxIntervalMs;
     private byte[] cookie;
     private int delayMs;
     private int controlWaits;
     private int controlWaitMs;
+    private boolean receivedSegment;
     private boolean policySeen;
     private boolean protectionPending;
     private long lastModified = -1;
@@ -41,6 +45,7 @@ final class SabrSession {
 
     SabrSession(final SabrTrack track, final long positionMs) {
         this.track = track;
+        requestedMs = positionMs;
         endMs = positionMs;
     }
 
@@ -79,6 +84,9 @@ final class SabrSession {
 
     void beginResponse() {
         delayMs = 0;
+        targetMs = 0;
+        maxIntervalMs = 0;
+        receivedSegment = false;
         policySeen = false;
     }
 
@@ -89,6 +97,16 @@ final class SabrSession {
         while (!input.isAtEnd()) {
             final int tag = input.readTag();
             switch (tag) {
+                case 8:
+                case 16:
+                    final int target = input.readInt32();
+                    if (tag == (track.audio ? 8 : 16)) {
+                        targetMs = Math.max(0, target);
+                    }
+                    break;
+                case 24:
+                    maxIntervalMs = Math.max(0, input.readInt32());
+                    break;
                 case 32:
                     backoff = input.readInt32();
                     if (backoff < 0 || backoff > MAX_BACKOFF_MS) {
@@ -249,6 +267,7 @@ final class SabrSession {
                 firstSegment = pending.number;
                 startMs = pending.startMs;
             }
+            receivedSegment = true;
             lastSegment = pending.number;
             endMs = pending.startMs + pending.durationMs;
         }
@@ -285,6 +304,27 @@ final class SabrSession {
 
     int lastSegment() {
         return lastSegment;
+    }
+
+    long playerTimeMs(final long sampleMs) {
+        // A new open (including a seek) takes precedence over a stale callback.
+        if (lastSegment == 0 || sampleMs < startMs || sampleMs > endMs) {
+            return requestedMs;
+        }
+        return sampleMs;
+    }
+
+    int targetMs() {
+        return targetMs;
+    }
+
+    long readaheadWaitMs(final long sampleMs, final long elapsedMs) {
+        if (!receivedSegment || targetMs <= 0 || maxIntervalMs <= 0) {
+            return 0;
+        }
+        final long excess = endMs - playerTimeMs(sampleMs) - targetMs;
+        final long budget = Math.min(maxIntervalMs, MAX_BACKOFF_MS) - elapsedMs;
+        return Math.max(0, Math.min(excess, budget));
     }
 
     long endMs() {
