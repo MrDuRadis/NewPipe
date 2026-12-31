@@ -29,7 +29,7 @@ public final class SabrLog {
     }
 
     enum Failure {
-        CANCELLED, TIMEOUT, DNS, TLS, CONNECT, IO
+        CANCELLED, TIMEOUT, DNS, TLS, CONNECT, NO_ROUTE, SOCKET, EOF, PROTOCOL, SERVICE, IO
     }
 
     private final ArrayDeque<String> startup = new ArrayDeque<>();
@@ -140,12 +140,13 @@ public final class SabrLog {
 
     synchronized void response(final boolean audio, final long number, final int code,
                                final long waitMs, final BodyType type, final long length,
-                               final boolean http2) {
+                               final boolean http2, final SabrCallTrace trace) {
         if (code == 403) {
             denials++;
         }
         add(label(audio) + "HTTP " + code + " rn=" + number + " headersMs=" + waitMs
-                + " type=" + type + " declaredBytes=" + length + " h2=" + http2);
+                + " type=" + type + " declaredBytes=" + length + " h2=" + http2
+                + trace.connectionInfo());
     }
 
     void umpResponse(final boolean audio, final long number, final UmpTrackReader reader,
@@ -165,8 +166,10 @@ public final class SabrLog {
                 + " webViewIntegrityConfig=" + value.webViewIntegrityConfig();
     }
 
-    void failed(final boolean audio, final long number, final long waitMs, final Failure kind) {
-        add(label(audio) + "CALL_FAILED rn=" + number + " waitMs=" + waitMs + " kind=" + kind);
+    void failed(final boolean audio, final long number, final long waitMs, final Failure kind,
+                final SabrCallTrace trace) {
+        add(label(audio) + "CALL_FAILED rn=" + number + " waitMs=" + waitMs + " kind=" + kind
+                + trace.failureInfo());
     }
 
     private synchronized void add(final String entry) {

@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.schabi.newpipe.player.datasource.sabr;
+
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+
+import okhttp3.Call;
+import okhttp3.Connection;
+import okhttp3.EventListener;
+
+/** Per-call transport milestones only. Never retain addresses, requests, or response data. */
+final class SabrCallTrace extends EventListener {
+    private enum Phase {
+        CREATED, START, DNS, CONNECT, TLS, ACQUIRED, HEADERS, BODY, BODY_SENT, RESPONSE_HEADERS
+    }
+
+    private volatile Phase phase = Phase.CREATED;
+    private volatile boolean connecting;
+    private volatile boolean acquired;
+    private volatile boolean bodySent;
+
+    @Override
+    public void callStart(final Call call) {
+        phase = Phase.START;
+    }
+
+    @Override
+    public void dnsStart(final Call call, final String domainName) {
+        phase = Phase.DNS;
+    }
+
+    @Override
+    public void connectStart(final Call call, final InetSocketAddress address, final Proxy proxy) {
+        connecting = true;
+        phase = Phase.CONNECT;
+    }
+
+    @Override
+    public void secureConnectStart(final Call call) {
+        phase = Phase.TLS;
+    }
+
+    @Override
+    public void connectionAcquired(final Call call, final Connection connection) {
+        acquired = true;
+        phase = Phase.ACQUIRED;
+    }
+
+    @Override
+    public void requestHeadersStart(final Call call) {
+        phase = Phase.HEADERS;
+    }
+
+    @Override
+    public void requestBodyStart(final Call call) {
+        phase = Phase.BODY;
+    }
+
+    @Override
+    public void requestBodyEnd(final Call call, final long byteCount) {
+        bodySent = true;
+        phase = Phase.BODY_SENT;
+    }
+
+    @Override
+    public void responseHeadersStart(final Call call) {
+        phase = Phase.RESPONSE_HEADERS;
+    }
+
+    String connectionInfo() {
+        return " connectStarted=" + connecting + " acquired=" + acquired;
+    }
+
+    String failureInfo() {
+        return " phase=" + phase + connectionInfo() + " bodySent=" + bodySent;
+    }
+}

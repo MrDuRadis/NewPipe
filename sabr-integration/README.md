@@ -103,7 +103,16 @@ metadata, not payload bytes. `EMPTY` indicates immediate EOF;
 `TRUNCATED`, `IO_ERROR` and `INTERRUPTED_IO` retain the failure category only.
 A response closed before reaching EOF can have outcome `OPEN`.
 Error bodies are never read for diagnostics.
-`CALL_FAILED` contains a category only. Requests can still be in flight.
+`CALL_FAILED` records a bounded cause category and the last OkHttp phase.
+`connectStarted` and `acquired` indicate observed connection events.
+`bodySent` records local request body completion, not server acceptance.
+A zero millisecond wait is a rounded-down duration. No exception messages,
+addresses, or headers are recorded. The proof age measures time since local
+generation and says nothing about the age of the socket.
+
+Each open has a private connection pool. Sequential requests can reuse a
+connection for the same track. Closing the source evicts its idle sockets.
+A transport failure never triggers a replay of the POST.
 After a startup 403, look for direct track counts, `DIRECT_FALLBACK`,
 `DIRECT_RESOLVE` and a subsequent first frame. A first frame on the direct
 source does not demonstrate SABR delivery.

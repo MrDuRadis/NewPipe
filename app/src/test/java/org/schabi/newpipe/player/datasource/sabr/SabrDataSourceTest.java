@@ -7,6 +7,7 @@ package org.schabi.newpipe.player.datasource.sabr;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -32,9 +33,15 @@ import com.google.protobuf.CodedOutputStream;
 import org.junit.Test;
 
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.net.NoRouteToHostException;
+import java.net.ProtocolException;
+import java.net.Proxy;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -46,7 +53,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import okhttp3.Call;
+import okhttp3.Connection;
 import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -1160,6 +1169,91 @@ public final class SabrDataSourceTest {
         assertNull(source.getUri());
         assertTrue(log.snapshot().contains("UMP_RESPONSE rn=0 outcome=COMPLETE"));
         assertTrue(log.snapshot().contains("UMP_RESPONSE rn=1 outcome=NO_SELECTED_HEADER"));
+    }
+
+    @Test
+    public void isolatesConnectionPoolsAcrossTracksAndReopens() throws IOException {
+        final var audio = new SabrDataSource(ENDPOINT, AUDIO, bytes(5), bytes(6));
+        final var video = new SabrDataSource(ENDPOINT,
+                new SabrTrack("v", 43, 0, "", false, 1, "x"), bytes(5), bytes(6));
+        final var first = (OkHttpClient) audio.callsForOpen();
+        assertSame(first, audio.callsForOpen());
+        assertFalse(first.retryOnConnectionFailure());
+        assertFalse(first.followRedirects());
+        assertFalse(first.followSslRedirects());
+        final var sibling = (OkHttpClient) video.callsForOpen();
+        assertNotSame(first.connectionPool(), sibling.connectionPool());
+        audio.close();
+        assertSame(sibling, video.callsForOpen());
+        final var reopened = (OkHttpClient) audio.callsForOpen();
+        assertNotSame(first.connectionPool(), reopened.connectionPool());
+        audio.close();
+        video.close();
+    }
+
+    @Test
+    public void recordsRealDnsPhaseWithoutResolvingOrPublishingTheHost() throws IOException {
+        final var template = new SabrDataSource(ENDPOINT, AUDIO, bytes(5), bytes(6));
+        final var lookups = new AtomicInteger();
+        final var client = ((OkHttpClient) template.callsForOpen()).newBuilder()
+                .proxy(Proxy.NO_PROXY)
+                .dns(host -> {
+                    lookups.incrementAndGet();
+                    throw new UnknownHostException("private " + host);
+                }).build();
+        final var log = new SabrLog(null, true);
+        final var source = source(client);
+        source.attachLog(log);
+        assertThrows(IOException.class, () -> source.open(spec()));
+        assertEquals(1, lookups.get());
+        assertTrue(log.snapshot().contains("kind=DNS phase=DNS connectStarted=false"
+                + " acquired=false bodySent=false"));
+        assertFalse(log.snapshot().contains("private"));
+        assertFalse(log.snapshot().contains("googlevideo"));
+        template.close();
+    }
+
+    @Test
+    public void classifiesNestedTransportFailuresWithoutReplayingOrLeakingCauses()
+            throws IOException {
+        final String secret = "https://private.invalid/?sig=secret";
+        final IOException[] causes = {new EOFException(secret), new SocketException(secret),
+                new NoRouteToHostException(secret), new ProtocolException(secret),
+                new SocketTimeoutException(secret), new IOException(secret)};
+        final String[] expected = {"EOF", "SOCKET", "NO_ROUTE", "PROTOCOL", "TIMEOUT", "IO"};
+        for (int i = 0; i < causes.length; i++) {
+            final var call = mock(Call.class);
+            final var wrapped = new IOException(secret, causes[i]);
+            when(call.execute()).thenThrow(wrapped);
+            final var source = source(request -> call);
+            final var log = new SabrLog(null, true);
+            source.attachLog(log);
+            assertSame(wrapped, assertThrows(IOException.class, () -> source.open(spec())));
+            verify(call, times(1)).execute();
+            assertTrue(log.snapshot().contains("kind=" + expected[i] + " phase="));
+            assertFalse(log.snapshot().contains("secret"));
+            assertFalse(log.snapshot().contains("private"));
+        }
+    }
+
+    @Test
+    public void distinguishesPooledAcquisitionFromConnectionAndBodyProgress() {
+        final var call = mock(Call.class);
+        final var connection = mock(Connection.class);
+        final var reused = new SabrCallTrace();
+        reused.connectionAcquired(call, connection);
+        assertEquals(" phase=ACQUIRED connectStarted=false acquired=true bodySent=false",
+                reused.failureInfo());
+        final var fresh = new SabrCallTrace();
+        fresh.connectStart(call, new java.net.InetSocketAddress(443), Proxy.NO_PROXY);
+        fresh.secureConnectStart(call);
+        assertEquals(" phase=TLS connectStarted=true acquired=false bodySent=false",
+                fresh.failureInfo());
+        fresh.connectionAcquired(call, connection);
+        fresh.requestBodyEnd(call, 123);
+        fresh.responseHeadersStart(call);
+        assertEquals(" phase=RESPONSE_HEADERS connectStarted=true acquired=true bodySent=true",
+                fresh.failureInfo());
     }
 
     @Test
