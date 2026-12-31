@@ -171,8 +171,8 @@ selected track is now a typed terminal error. Before playback starts, only an
 initial response with no returned media bytes may switch to a separately
 available direct source, using the existing per-item recovery guard. No POST
 is replayed. A continuation or a response that has already returned media
-bytes cannot claim startup recovery. Explicit protection checks, redirects,
-and other parser rejections remain unchanged. Look for the `UMP_RESPONSE`
+bytes cannot claim startup recovery. HTTP redirects remain disabled.
+Look for the `UMP_RESPONSE`
 and `sabr_media_incomplete` fallback entries; `code=200` on
 `DIRECT_FALLBACK` indicates an accepted HTTP response with incomplete media,
 not a denial. No live media support is inferred from this fallback.
@@ -431,6 +431,16 @@ and a 15 s target. The test checks the final request position, both selected
 tracks, zero returns to BUFFERING after READY, and natural completion.
 This exercises ExoPlayer and the Android loaders at normal speed. It does
 not contact YouTube or measure server acceptance.
+
+### UMP routing
+
+A control-only response may include [SabrRedirect](https://github.com/LuanRT/googlevideo/blob/407a418cf23d2a17fb82d32ca3b04a8bc0521bb0/protos/video_streaming/sabr_redirect.proto)
+(part 43). After a clean response boundary, the next numbered request uses
+the validated HTTPS Googlevideo playback URL for that track. The existing
+session, backoff, protection state and original expiry still apply. The
+route resets on close or renewal. Repeated routes, more than three hops,
+mixed media and redirects, and invalid destinations are terminal. Look for
+`outcome=REDIRECT` or `REDIRECT_REJECTED` in the log. URLs are never logged.
 
 ### Manual YouTube playback check
 

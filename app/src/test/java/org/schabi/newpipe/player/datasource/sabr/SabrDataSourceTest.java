@@ -474,6 +474,131 @@ public final class SabrDataSourceTest {
         }
     }
 
+    private static byte[] redirect(final String target) throws IOException {
+        final var data = new ByteArrayOutputStream();
+        final var proto = CodedOutputStream.newInstance(data);
+        proto.writeString(1, target);
+        proto.flush();
+        final int length = data.size();
+        assertTrue(length < 16384);
+        final byte[] prefix = length < 128 ? bytes(43, length)
+                : bytes(43, 128 | (length & 63), length >> 6);
+        return join(prefix, data.toByteArray());
+    }
+
+    @Test
+    public void followsAudioRedirectAfterControlWaitWithoutResettingSession() throws IOException {
+        final String next = "https://r2.googlevideo.com/videoplayback?sig=private"
+                + "x".repeat(941);
+        final byte[] route = redirect(next + "&rn=99");
+        final byte[] controls = bytes(57, 12, 8, 13, 16, 1, 26, 2, 77, 78, 32, 1, 40, 2,
+                67, 2, 8, 1, 35, 5, 32, 1, 58, 1, 55);
+        // Same part order as the API 37 report. Only synthetic identifiers and policy data.
+        final var script = new Script(controls,
+                join(bytes(47, 0, 58, 2, 8, 2, 52, 2, 8, 1, 53, 2, 8, 1,
+                        35, 6, 8, 152, 117, 58, 1, 56), route),
+                join(initial(2), segment(1, 0, 12)),
+                join(bytes(58, 2, 8, 1), segment(2, 10, 13)),
+                join(initial(1), segment(1, 0, 14)));
+        final var log = new SabrLog(null, true);
+        final var source = source(script);
+        source.attachLog(log);
+        source.open(spec());
+        assertArrayEquals(bytes(11, 12, 13), drain(source));
+        assertEquals(4, script.requests.size());
+        assertEquals(ENDPOINT + "&rn=1", script.requests.get(1).url().toString());
+        assertEquals(next + "&rn=2", script.requests.get(2).url().toString());
+        assertEquals(next + "&rn=3", script.requests.get(3).url().toString());
+        final byte[] context = messageField(script.body(2), 19);
+        assertArrayEquals(bytes(56), messageField(context, 3));
+        assertArrayEquals(bytes(8, 13, 18, 2, 77, 78), messageField(context, 5));
+        source.close();
+        assertTrue(log.snapshot().contains("outcome=REDIRECT "));
+        assertTrue(log.snapshot().contains("outcome=COMPLETE_PENDING"));
+        assertFalse(log.snapshot().contains("private"));
+        assertFalse(log.snapshot().contains("googlevideo"));
+        source.open(spec());
+        assertArrayEquals(bytes(11, 14), drain(source));
+        assertEquals(ENDPOINT + "&rn=0", script.requests.get(4).url().toString());
+        source.close();
+    }
+
+    @Test
+    public void refusesInvalidRedirectsBeforeTheNextCall() throws IOException {
+        for (final String target : new String[]{"", "http://r1.googlevideo.com/videoplayback",
+                "https://r1.googlevideo.com.example.org/videoplayback",
+                "https://r1.googlevideo.com:8443/videoplayback",
+                "https://user@r1.googlevideo.com/videoplayback",
+                "https://r1.googlevideo.com/path", ENDPOINT + "#secret", ENDPOINT + "&pot=secret",
+                ENDPOINT + "&expire=1", ENDPOINT + "&expire=1&expire=2", ENDPOINT + "&rn=2"}) {
+            final var script = new Script(redirect(target));
+            final var log = new SabrLog(null, true);
+            final var source = source(script);
+            source.attachLog(log);
+            source.open(spec());
+            final var error = assertThrows(SabrDataSource.ControlFailure.class,
+                    () -> drain(source));
+            assertFalse(error.isOpeningOf(log));
+            assertTrue(log.snapshot().contains("outcome=REDIRECT_REJECTED"));
+            assertFalse(log.snapshot().contains("secret"));
+            assertEquals(1, script.requests.size());
+        }
+    }
+
+    @Test
+    public void rejectsMixedAmbiguousAndTruncatedRedirectResponses() throws IOException {
+        final byte[] route = redirect(ENDPOINT + "&other=1");
+        for (final byte[] response : new byte[][]{join(route, route), join(route, initial(1)),
+                join(initial(1), route), join(route, bytes(85, 0)), join(route, bytes(58)),
+                bytes(43, 6, 10, 1, 'a', 10, 1, 'b'), bytes(43, 5, 10, 3, 'a')}) {
+            final var script = new Script(response);
+            final var source = source(script);
+            source.open(spec());
+            assertThrows(IOException.class, () -> drain(source));
+            assertEquals(1, script.requests.size());
+        }
+    }
+
+    @Test
+    public void refusesRedirectLoopsAndBoundsDistinctDestinations() throws IOException {
+        final byte[] a = redirect(ENDPOINT + "&route=a");
+        final byte[] b = redirect(ENDPOINT + "&route=b");
+        final byte[] c = redirect(ENDPOINT + "&route=c");
+        final byte[] d = redirect(ENDPOINT + "&route=d");
+        for (final byte[][] chain : new byte[][][]{{a, b, a}, {a, b, c, d}}) {
+            final var script = new Script(chain);
+            final var source = source(script);
+            source.open(spec());
+            assertThrows(SabrDataSource.ControlFailure.class, () -> drain(source));
+            assertEquals(chain.length, script.requests.size());
+        }
+    }
+
+    @Test
+    public void redirectedDenialDoesNotRetryOrAllowFallback() throws IOException {
+        final var script = new Script(redirect(ENDPOINT + "&route=other"), null);
+        final var source = source(script);
+        final var log = new SabrLog(null, true);
+        source.attachLog(log);
+        source.open(spec());
+        final var denied = assertThrows(SabrDataSource.ForbiddenException.class,
+                () -> drain(source));
+        assertFalse(denied.isOpeningOf(log));
+        assertEquals(2, script.requests.size());
+    }
+
+    @Test
+    public void trailingRefusalStopsRedirectAndSubsequentOpens() throws IOException {
+        final var script = new Script(join(redirect(ENDPOINT + "&other=1"),
+                bytes(58, 4, 8, 3, 16, 10)));
+        final var source = source(script);
+        source.open(spec());
+        assertTrue(assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> drain(source)).isAttestationRequired());
+        assertThrows(SabrDataSource.ProtectionFailure.class, () -> source.open(spec()));
+        assertEquals(1, script.requests.size());
+    }
+
     @Test
     public void obeysControlWaitAndRetainsOpaqueSessionContext() throws IOException {
         final byte[] controls = bytes(
