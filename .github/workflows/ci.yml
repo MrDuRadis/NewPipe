@@ -2,6 +2,12 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      sabr_live_video_id:
+        description: "Optional authorized public YouTube test ID (11 characters, silent VOD ≥120 s). Leave empty for offline CI."
+        required: false
+        type: string
+        default: ''
   pull_request:
     branches:
       - dev
@@ -31,6 +37,7 @@ on:
 
 jobs:
   build-and-test-jvm:
+    if: github.event_name != 'workflow_dispatch' || inputs.sabr_live_video_id == ''
     runs-on: ubuntu-latest
 
     permissions:
@@ -138,6 +145,7 @@ jobs:
             adb shell pm path "$PREVIEW_APP_ID" | grep '^package:'
 
   test-android:
+    if: github.event_name != 'workflow_dispatch' || inputs.sabr_live_video_id == ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -232,3 +240,57 @@ jobs:
         with:
           name: android-test-report-api${{ matrix.api-level }}
           path: app/build/reports/androidTests/connected/**
+
+  sabr-probe:
+    name: SABR probe (${{ github.event_name == 'workflow_dispatch' && 'YouTube' || 'offline' }})
+    if: >-
+      github.repository == 'MrDuRadis/NewPipe' &&
+      ((github.event_name == 'pull_request' && github.head_ref == 'experiment/sabr-android' &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/experiment/sabr-android' && inputs.sabr_live_video_id != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check out the matching extractor
+        uses: actions/checkout@v6
+        with:
+          repository: MrDuRadis/NewPipeExtractor
+          ref: ee212ed23e89750f1d96bbb1c870a5f77d8eddfa
+          path: NewPipeExtractor
+          persist-credentials: false
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: set up JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: |
+            17
+            21
+          distribution: "temurin"
+          cache: 'gradle'
+
+      - name: Build the instrumented app
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -DskipFormatKtlint
+
+      - name: Run one isolated playback probe
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PROBE_MODE: ${{ github.event_name == 'workflow_dispatch' && 'live' || 'offline' }}
+          PROBE_VIDEO_ID: ${{ inputs.sabr_live_video_id || '' }}
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          script: python3 sabr-integration/run-playback-probe.py

@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.schabi.newpipe.player.resolver;
+
+import android.app.Instrumentation;
+import android.content.Context;
+import android.graphics.ImageFormat;
+import android.media.ImageReader;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+
+import androidx.preference.PreferenceManager;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+
+import com.google.android.exoplayer2.C;
+import com.google.android.exoplayer2.ExoPlayer;
+import com.google.android.exoplayer2.PlaybackException;
+import com.google.android.exoplayer2.Player;
+import com.google.android.exoplayer2.decoder.DecoderCounters;
+import com.google.android.exoplayer2.source.MediaSource;
+
+import org.junit.Assume;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.schabi.newpipe.R;
+import org.schabi.newpipe.extractor.ServiceList;
+import org.schabi.newpipe.extractor.services.youtube.extractors.WebSabrSession;
+import org.schabi.newpipe.extractor.stream.StreamInfo;
+import org.schabi.newpipe.extractor.stream.StreamType;
+import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
+import org.schabi.newpipe.player.datasource.sabr.SabrLog;
+import org.schabi.newpipe.player.datasource.sabr.SabrMp4Test;
+import org.schabi.newpipe.player.stream.VideoStream;
+import org.schabi.newpipe.util.ListHelper;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** The live path is only entered for an explicit, validated instrumentation request. */
+@RunWith(AndroidJUnit4.class)
+public final class YouTubeSabrLiveTest implements Player.Listener {
+    private final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+    private final Context context = instrumentation.getTargetContext();
+    private final AtomicInteger frames = new AtomicInteger();
+    private ExoPlayer player;
+    private SabrLog log;
+    private long positionMs;
+    private int priorAudio = -1;
+    private int priorFrames;
+    private boolean started;
+    private volatile String result;
+
+    @Test
+    public void continuousPlayback() {
+        final Bundle args = InstrumentationRegistry.getArguments();
+        final String mode = args.getString("sabrProbeMode", "");
+        Assume.assumeFalse("Dedicated manual probe only", mode.isEmpty());
+        final String id = args.getString("sabrVideoId", "");
+        final boolean live = "live".equals(mode);
+        if (live ? !id.matches("[A-Za-z0-9_-]{11}") : !"offline".equals(mode) || !id.isEmpty()) {
+            throw new AssertionError("Invalid probe configuration");
+        }
+        final var prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        final String key = context.getString(R.string.web_sabr_key);
+        final boolean present = prefs.contains(key);
+        final boolean previous = prefs.getBoolean(key, false);
+        try {
+            prefs.edit().putBoolean(key, true).apply();
+            final MediaSource source = live ? resolve(id) : SabrMp4Test.offlineProbeSource();
+            if (source != null) {
+                play(source, live ? 90000 : 4000);
+            }
+        } catch (final Exception error) {
+            // Do not export URLs, identifiers, exception text or response bodies.
+            result = error instanceof IOException ? "IO_ERROR" : "PROBE_ERROR";
+        } finally {
+            if (present) {
+                prefs.edit().putBoolean(key, previous).apply();
+            } else {
+                prefs.edit().remove(key).apply();
+            }
+        }
+        if (result == null) {
+            result = "NO_RESULT";
+        }
+        final Bundle report = new Bundle();
+        report.putString("sabrProbe", mode + " " + result + " positionMs=" + positionMs);
+        instrumentation.sendStatus(2, report);
+        if (!"PASS".equals(result)) {
+            throw new AssertionError("SABR probe " + result);
+        }
+    }
+
+    private MediaSource resolve(final String id) {
+        final StreamInfo info;
+        try {
+            info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=" + id);
+        } catch (final Exception error) {
+            result = error instanceof IOException ? "EXTRACTION_IO" : "EXTRACTION_FAILED";
+            return null;
+        }
+        if (!id.equals(info.getId()) || info.getStreamType() != StreamType.VIDEO_STREAM
+                || info.getDuration() < 120) {
+            result = "INVALID_FIXTURE";
+            return null;
+        }
+        final var choice = SabrPlayback.resolve(context, info, null,
+                new VideoPlaybackResolver.QualityResolver() {
+                    @Override
+                    public int getDefaultResolutionIndex(final List<VideoStream> videos) {
+                        return ListHelper.getDefaultResolutionIndex(context, videos);
+                    }
+
+                    @Override
+                    public int getOverrideResolutionIndex(final List<VideoStream> videos,
+                                                          final String resolution) {
+                        return ListHelper.getResolutionIndex(context, videos, resolution);
+                    }
+                }, null);
+        log = choice.log;
+        if (choice.source == null || choice.reason != 0 || log == null || log.fallback() != 0) {
+            result = info.getStreamDiagnostics() instanceof WebSabrSession.Report report
+                    ? "NO_SABR_" + report.status().name() : "NO_SABR";
+            return null;
+        }
+        // Never hand the test a direct media source or a fallback resolver.
+        return choice.source;
+    }
+
+    private void play(final MediaSource source, final long targetMs) {
+        final long deadline = SystemClock.elapsedRealtime() + targetMs + 60000;
+        // A real decoder output surface, drained without copying or storing any frames.
+        try (ImageReader sink = ImageReader.newInstance(640, 360, ImageFormat.PRIVATE, 3)) {
+            sink.setOnImageAvailableListener(reader -> {
+                try (var image = reader.acquireLatestImage()) {
+                    if (image != null) {
+                        frames.incrementAndGet();
+                    }
+                }
+            }, new Handler(Looper.getMainLooper()));
+            try {
+                instrumentation.runOnMainSync(() -> {
+                    player = new ExoPlayer.Builder(context).build();
+                    player.setVideoSurface(sink.getSurface());
+                    player.setVolume(0);
+                    player.addListener(this);
+                    player.setMediaSource(source);
+                    player.prepare();
+                    player.play();
+                });
+                while (result == null && SystemClock.elapsedRealtime() < deadline) {
+                    SystemClock.sleep(250);
+                    instrumentation.runOnMainSync(() -> sample(targetMs));
+                }
+            } finally {
+                instrumentation.runOnMainSync(() -> {
+                    if (player != null) {
+                        player.removeListener(this);
+                        player.release();
+                    }
+                    sink.setOnImageAvailableListener(null, null);
+                });
+            }
+        }
+        if (result == null) {
+            result = "PLAYBACK_TIMEOUT";
+        }
+    }
+
+    private void sample(final long targetMs) {
+        positionMs = player.getCurrentPosition();
+        if (result != null) {
+            return;
+        }
+        if (log != null) {
+            final String events = log.snapshot();
+            if (log.fallback() != 0) {
+                result = "DIRECT_FALLBACK";
+            } else if (events.contains("outcome=ATTESTATION_REQUIRED")) {
+                result = "ATTESTATION_REQUIRED";
+            } else if (events.contains(" HTTP 403 ")) {
+                result = "HTTP_403";
+            }
+        }
+        if (result != null || !player.isPlaying()) {
+            return;
+        }
+        final DecoderCounters audio = player.getAudioDecoderCounters();
+        if (audio == null) {
+            return;
+        }
+        audio.ensureUpdated();
+        if (positionMs >= targetMs - 2000 && priorAudio == -1) {
+            priorAudio = audio.renderedOutputBufferCount;
+            priorFrames = frames.get();
+        }
+        if (positionMs >= targetMs) {
+            final var tracks = player.getCurrentTracks();
+            result = tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
+                    && tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)
+                    && audio.renderedOutputBufferCount > priorAudio && frames.get() > priorFrames
+                    ? "PASS" : "TRACK_STALLED";
+        }
+    }
+
+    @Override
+    public void onPlaybackStateChanged(final int state) {
+        if (result != null) {
+            return;
+        }
+        if (state == Player.STATE_READY) {
+            started = true;
+        } else if (started && state == Player.STATE_BUFFERING) {
+            result = "REBUFFERED";
+        } else if (state == Player.STATE_ENDED) {
+            result = "EARLY_END";
+        }
+    }
+
+    @Override
+    public void onPlayerError(final PlaybackException error) {
+        final var failure = SabrDataSource.ResponseFailure.find(error);
+        if (failure instanceof SabrDataSource.ProtectionFailure protection) {
+            result = protection.isAttestationRequired()
+                    ? "ATTESTATION_REQUIRED" : "PROTECTION_UNCONFIRMED";
+        } else if (failure instanceof SabrDataSource.ForbiddenException) {
+            result = "HTTP_403";
+        } else {
+            result = "PLAYER_ERROR_" + error.errorCode;
+        }
+    }
+}
