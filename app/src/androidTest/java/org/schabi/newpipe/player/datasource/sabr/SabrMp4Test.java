@@ -255,8 +255,11 @@ public final class SabrMp4Test {
 
         final OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
             final int index = calls.getAndIncrement();
-            if (index >= batches || !Integer.toString(index).equals(
-                    chain.request().url().queryParameter("rn"))) {
+            final String expectedHost = audio || index == 0
+                    ? "fixture.googlevideo.com" : "video.googlevideo.com";
+            final var url = chain.request().url();
+            if (index >= batches || !expectedHost.equals(url.host())
+                    || !Integer.toString(index).equals(url.queryParameter("rn"))) {
                 throw new IOException("Unexpected continuous fixture request");
             }
             final Buffer body = new Buffer();
@@ -275,6 +278,13 @@ public final class SabrMp4Test {
             // The synthetic service supplies a confirmed stream with 15 s targets.
             write(output, 58, 2, 8, 1, 35, 10, 8, 152, 117, 16, 152, 117, 24, 224, 212, 3);
             if (index == 0) {
+                if (!audio) {
+                    // b49a1 failed when a redirect preceded the format metadata.
+                    // Both lengths fit in one byte for this ASCII fixture.
+                    final String route = "https://video.googlevideo.com/videoplayback?expire=200";
+                    write(output, 43, route.length() + 2, 10, route.length());
+                    output.writeUtf8(route);
+                }
                 write(output, 42, 11, 10, 1, 'v', 18, 4, 8, itag, 16, 7, 32, batches);
                 segment(output, itag, 0, mp4, 0, first);
             }
@@ -357,7 +367,20 @@ public final class SabrMp4Test {
                 player.prepare();
                 player.play();
             });
-            assertTrue("Continuous playback timed out", done.await(110, TimeUnit.SECONDS));
+            if (!done.await(110, TimeUnit.SECONDS)) {
+                final var snapshot = new AtomicReference<String>();
+                instrumentation.runOnMainSync(() -> {
+                    final var player = reference.get();
+                    snapshot.set("state=" + player.getPlaybackState()
+                            + " positionMs=" + player.getCurrentPosition()
+                            + " bufferedMs=" + player.getBufferedPosition()
+                            + " playing=" + player.isPlaying() + " loading=" + player.isLoading());
+                });
+                fail("Continuous playback timed out " + snapshot.get()
+                        + " stalls=" + stalls.get()
+                        + " audioCalls=" + audioCalls.get() + " audioMs=" + audioPosition.get()
+                        + " videoCalls=" + videoCalls.get() + " videoMs=" + videoPosition.get());
+            }
             if (failure.get() != null) {
                 throw new AssertionError("Continuous playback failed", failure.get());
             }
