@@ -46,9 +46,11 @@ def main():
     mode = os.environ.get("PROBE_MODE")
     video = os.environ.get("PROBE_VIDEO_ID", "")
     if mode == "live":
-        if (os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+        if (os.environ.get("GITHUB_EVENT_NAME") != "push"
+                or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
+                or video != "oCcdG8DemEA"
                 or os.environ.get("GITHUB_REPOSITORY") != "MrDuRadis/NewPipe"
-                or os.environ.get("GITHUB_REF") != "refs/heads/experiment/sabr-android"
+                or os.environ.get("GITHUB_REF") != "refs/heads/experiment/sabr-live-44-once"
                 or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video)):
             sys.exit("INVALID_LIVE_REQUEST")
     elif mode != "offline" or video:

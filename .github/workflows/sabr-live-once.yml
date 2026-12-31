@@ -1,0 +1,56 @@
+name: SABR single authorized video check
+on:
+  push:
+    branches: ['experiment/sabr-live-44-once']
+permissions:
+  contents: read
+jobs:
+  play:
+    if: >-
+      github.repository == 'MrDuRadis/NewPipe' && github.run_attempt == 1 &&
+      github.event.before == '261ab95f2f9a294b9f630ba94a5fb35f30f061ce'
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check out the matching extractor
+        uses: actions/checkout@v6
+        with:
+          repository: MrDuRadis/NewPipeExtractor
+          ref: ee212ed23e89750f1d96bbb1c870a5f77d8eddfa
+          path: NewPipeExtractor
+          persist-credentials: false
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: set up JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: |
+            17
+            21
+          distribution: "temurin"
+          cache: 'gradle'
+
+      - name: Build the instrumented app
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -DskipFormatKtlint
+
+      - name: Run one isolated playback probe
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PROBE_MODE: live
+          PROBE_VIDEO_ID: 'oCcdG8DemEA'
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          script: python3 sabr-integration/run-playback-probe.py
