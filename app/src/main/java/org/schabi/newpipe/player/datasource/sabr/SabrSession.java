@@ -35,6 +35,9 @@ final class SabrSession {
     private int controlWaitMs;
     private boolean receivedSegment;
     private boolean policySeen;
+    private boolean multiplePolicies;
+    private long requestPositionMs = -1;
+    private long resumeAtMs = -1;
     private boolean protectionPending;
     private long lastModified = -1;
     private SabrWire.Header pending;
@@ -83,6 +86,13 @@ final class SabrSession {
     }
 
     void beginResponse() {
+        beginResponse(-1);
+    }
+
+    void beginResponse(final long positionMs) {
+        requestPositionMs = positionMs;
+        resumeAtMs = -1;
+        multiplePolicies = false;
         delayMs = 0;
         targetMs = 0;
         maxIntervalMs = 0;
@@ -133,6 +143,7 @@ final class SabrSession {
         }
         delayMs = Math.max(delayMs, backoff);
         cookie = nextCookie;
+        multiplePolicies |= policySeen;
         policySeen = true;
     }
 
@@ -147,6 +158,28 @@ final class SabrSession {
         }
         controlWaits++;
         controlWaitMs += delayMs;
+    }
+
+    // A policy near the readahead target can arrive without another selected segment.
+    // Allow one new position per committed range, never a repeated POST at the same time.
+    boolean planPolicyWait() {
+        final long bufferedMs = endMs - requestPositionMs;
+        if (!policySeen || multiplePolicies || delayMs != 0 || cookie == null || cookie.length == 0
+                || targetMs <= 0 || maxIntervalMs <= 0 || controlWaits != 0
+                || lastSegment == 0 || complete() || requestPositionMs <= requestedMs
+                || bufferedMs < Math.max(2000, targetMs / 2)) {
+            return false;
+        }
+        // Keep enough buffered media for the next exchange. This is a local scheduling
+        // margin, not a server backoff. A pause must not count as playback progress.
+        final long advance = Math.min(2000, bufferedMs / 4);
+        resumeAtMs = requestPositionMs + advance;
+        controlWaits++;
+        return true;
+    }
+
+    boolean policyWaitReady(final long playerTimeMs) {
+        return resumeAtMs < 0 || playerTimeMs >= resumeAtMs;
     }
 
     boolean protectionPending() {
@@ -319,11 +352,14 @@ final class SabrSession {
     }
 
     long readaheadWaitMs(final long sampleMs, final long elapsedMs) {
+        final long budget = Math.min(maxIntervalMs, MAX_BACKOFF_MS) - elapsedMs;
+        if (resumeAtMs >= 0) {
+            return Math.max(0, Math.min(resumeAtMs - playerTimeMs(sampleMs), budget));
+        }
         if (!receivedSegment || targetMs <= 0 || maxIntervalMs <= 0) {
             return 0;
         }
         final long excess = endMs - playerTimeMs(sampleMs) - targetMs;
-        final long budget = Math.min(maxIntervalMs, MAX_BACKOFF_MS) - elapsedMs;
         return Math.max(0, Math.min(excess, budget));
     }
 

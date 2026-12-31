@@ -1045,6 +1045,110 @@ public final class SabrDataSourceTest {
         assertNull(pending.getUri());
     }
 
+    // b53a1 received a fresh NEXT_REQUEST_POLICY at about 15 s buffered. Only
+    // the video response carried other (251) media. No real session data is used.
+    private static byte[] policyOnly(final boolean audio) {
+        final byte[] controls = bytes(47, 0, 58, 2, 8, 2, 52, 0, 53, 0,
+                35, 13, 8, 152, 117, 16, 152, 117, 24, 224, 212, 3, 58, 1, 56);
+        if (audio) {
+            return controls;
+        }
+        final byte[] other = bytes(20, 8, 8, 3, 18, 1, 'v', 24, 251, 1,
+                21, 2, 3, 99, 22, 1, 3);
+        return join(controls, other, other, other);
+    }
+
+    @Test
+    public void continuesAtAdvancedPlayheadWithTheSameCompletedRange() throws IOException {
+        for (final boolean audio : new boolean[]{true, false}) {
+            final long end = audio ? 69892 : 60233;
+            final long position = audio ? 54921 : 45235;
+            final var script = new Script(join(initial(2), timedSegment(1, 0, end)),
+                    policyOnly(audio), join(bytes(58, 2, 8, 1), timedSegment(2, end, 6000)));
+            final var track = new SabrTrack("v", 42, 0, "", audio, 1, "x");
+            final var log = new SabrLog(null, audio);
+            final var template = new SabrDataSource(ENDPOINT, track, bytes(5), bytes(6), script);
+            template.attachLog(log);
+            final var loader = template.forPlayback(end + 6000, null,
+                    new SabrAttestationState(),
+                    () -> script.requests.size() < 2 ? position : position + 2000);
+            loader.open(spec());
+            assertArrayEquals(bytes(11, 1, 2), drain(loader));
+            loader.close();
+            assertEquals(3, script.requests.size());
+            assertEquals(ENDPOINT + "&rn=2", script.requests.get(2).url().toString());
+            assertEquals(position, numericField(messageField(script.body(1), 1), 28));
+            assertEquals(position + 2000, numericField(messageField(script.body(2), 1), 28));
+            assertArrayEquals(messageField(script.body(1), 3), messageField(script.body(2), 3));
+            assertArrayEquals(bytes(56), messageField(messageField(script.body(2), 19), 3));
+            assertTrue(log.snapshot().contains("outcome=POLICY_WAIT"));
+            assertEquals(0, log.fallback());
+        }
+    }
+
+    @Test
+    public void stopsOnRepeatedEmptyPolicyOrExplicitRefusal() throws IOException {
+        for (final boolean required : new boolean[]{true, false}) {
+            final var script = new Script(join(initial(2), timedSegment(1, 0, 60233)),
+                    policyOnly(true), required ? bytes(58, 2, 8, 3) : policyOnly(true));
+            final var loader = source(script).forPlayback(80000, null,
+                    new SabrAttestationState(),
+                    () -> script.requests.size() < 2 ? 45235 : 47235);
+            loader.open(spec());
+            final var failure = assertThrows(SabrDataSource.ProtectionFailure.class,
+                    () -> drain(loader));
+            assertEquals(required, failure.isAttestationRequired());
+            assertEquals(3, script.requests.size());
+        }
+    }
+
+    @Test
+    public void policyWaitCannotStartFromMissingControlsOrIncompleteMedia() throws IOException {
+        final byte[] pending = bytes(58, 2, 8, 2);
+        for (final byte[] response : new byte[][]{
+                pending, join(pending, bytes(35, 7, 8, 152, 117, 24, 224, 212, 3)),
+                join(pending, bytes(35, 6, 8, 152, 117, 58, 1, 56)),
+                join(policyOnly(true), bytes(20, 7, 8, 3, 18, 1, 'v', 24, 43)),
+                join(policyOnly(true), bytes(85, 0)), join(policyOnly(true), bytes(58, 2, 8, 2)),
+                join(policyOnly(true), bytes(35, 0))}) {
+            final var script = new Script(join(initial(2), timedSegment(1, 0, 60233)), response);
+            final var loader = source(script).forPlayback(80000, null,
+                    new SabrAttestationState(), () -> 45235);
+            loader.open(spec());
+            assertThrows(SabrDataSource.ProtectionFailure.class, () -> drain(loader));
+            assertEquals(2, script.requests.size());
+        }
+    }
+
+    @Test
+    public void noPolicyContinuationOnStartupOrWithAnExhaustedBuffer() throws IOException {
+        for (final boolean startup : new boolean[]{true, false}) {
+            final var script = startup ? new Script(policyOnly(true))
+                    : new Script(join(initial(2), timedSegment(1, 0, 60233)), policyOnly(true));
+            final var loader = source(script).forPlayback(80000, null,
+                    new SabrAttestationState(), () -> 60000);
+            loader.open(spec());
+            assertThrows(SabrDataSource.ProtectionFailure.class, () -> drain(loader));
+            assertEquals(startup ? 1 : 2, script.requests.size());
+        }
+    }
+
+    @Test
+    public void stalledPlayheadDoesNotResendAfterThePolicyDeadline() throws IOException {
+        // A 1 ms maximum interval makes the deadline deterministic without a long sleep.
+        final var script = new Script(join(initial(2), timedSegment(1, 0, 60233)),
+                bytes(58, 2, 8, 2, 35, 8, 8, 152, 117, 24, 1, 58, 1, 56));
+        final var log = new SabrLog(null, true);
+        final var template = source(script);
+        template.attachLog(log);
+        final var loader = template.forPlayback(80000, null,
+                new SabrAttestationState(), () -> 45235);
+        loader.open(spec());
+        assertThrows(SabrDataSource.ProtectionFailure.class, () -> drain(loader));
+        assertEquals(2, script.requests.size());
+        assertTrue(log.snapshot().contains("POLICY_STALLED 45235"));
+    }
+
     @Test
     public void pendingResponseWithoutMediaOrServerWaitDoesNotReplay() throws IOException {
         final var script = new Script(bytes(47, 0, 58, 2, 8, 2));

@@ -227,10 +227,12 @@ protection record. Status 1 denotes confirmation; status 2 is a distinct
 pending state. A pending state can accompany media provisionally supplied
 by the server; such media must still pass every format and segment check.
 A completed pending response is identified as `COMPLETE_PENDING`.
-A control-only pending response can continue only on an explicit positive
-server backoff (`PROTECTION_PENDING_WAIT`), subject to the existing wait
-budget. Without complete media or an explicit wait, it is terminal
-(`PROTECTION_PENDING_NO_COMPLETE_MEDIA`). A pending state survives response
+An explicit positive server backoff (`PROTECTION_PENDING_WAIT`) remains
+subject to the existing wait budget. A separate case applies mid-playback
+when a clean response supplies a new request policy and no selected media.
+See the b53a1 observation below. Other pending responses without complete
+media or a wait are terminal (`PROTECTION_PENDING_NO_COMPLETE_MEDIA`).
+A pending state survives response
 boundaries and cannot renew expired credentials. Status 3, unknown,
 duplicate or malformed statuses stop immediately without automatic retry,
 session renewal or direct-source recovery. No proof is fabricated and no
@@ -430,6 +432,25 @@ at least two minutes without seeking. Compare `playerTimeMs`, `endMs`,
 on both tracks beyond the old boundary, actual player progress, and no
 direct fallback. A later refusal at the same media boundary is still a failure.
 
+### No selected media near the readahead target
+
+On b53a1 the video request had 14,998 ms buffered and received only itag
+251. Audio had 14,971 ms and received controls alone. Both had status 2
+and a 15 s target. Neither response supplied a selected segment. The log
+does not establish why the server omitted those segments.
+
+`POLICY_WAIT` tests whether a subsequent scheduled request can continue.
+It requires prior playback progress, a single pending status, clean EOF,
+no unfinished tracks or unknown parts, one fresh policy with cookie,
+a positive track target and maximum interval, and at least half the target
+and 2 s buffered. The local scheduling margin is a quarter of remaining
+media capped at 2 s. The player must advance by that much before another
+request. The existing deadline caps the wait at 30 s. `POLICY_STALLED`
+ends the load if progress is insufficient. The next request retains the
+completed range and reports a new measured playhead. A second such gap
+before selected media progress is terminal. No session restart, direct
+fallback, proof change or retry on refusal is involved.
+
 ### Coordinating the two progressive loaders
 
 After preparation ExoPlayer can leave a track paused when it starts slightly
@@ -447,7 +468,10 @@ fragments with sequential decode timestamps in 17 batches of 4,096 ms per
 track, totalling 69,632 ms. A local interceptor supplies confirmed responses
 and a 15 s target. The first video batch contains a part 43 redirect before
 part 42 and media. The interceptor checks the host and request number for
-every batch on both tracks. A timeout reports player state and per-track
+every batch on both tracks. At 61.44 s buffered, it inserts one policy-only
+exchange per track and checks 2 s of playhead progress before resuming.
+The test still requires all 17 media batches and now expects 18 requests
+per track. A timeout reports player state and per-track
 request counts and positions. The test checks the final request position, both selected
 tracks, zero returns to BUFFERING after READY, and natural completion.
 This exercises ExoPlayer and the Android loaders at normal speed. It does
