@@ -26,6 +26,7 @@ import org.junit.runner.RunWith;
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
 import org.schabi.newpipe.extractor.exceptions.HttpResponseException;
+import org.schabi.newpipe.extractor.exceptions.ParsingException;
 import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException;
 import org.schabi.newpipe.extractor.services.youtube.extractors.WebSabrSession;
 import org.schabi.newpipe.extractor.services.youtube.stream.Itag;
@@ -88,6 +89,19 @@ public final class SabrResolverTest {
     @Test
     public void liveProbeReportsOnlyTheExtractionCategory() {
         final String sensitive = "https://private.invalid/watch?token=redacted";
+        final var unavailable = new ContentNotAvailableException(sensitive);
+        final var parsing = new ParsingException(sensitive);
+        assertEquals("EXTRACTION_UNAVAILABLE",
+                YouTubeSabrLiveTest.extractionFailure(unavailable, null));
+        assertEquals("EXTRACTION_PARSING", YouTubeSabrLiveTest.extractionFailure(parsing));
+        final var early = new WebSabrSession.Report(WebSabrSession.Status.NOT_REQUESTED,
+                WebSabrSession.Preparation.NOT_RUN, -1, -1);
+        assertEquals("EXTRACTION_UNAVAILABLE_BEFORE_WEB",
+                YouTubeSabrLiveTest.extractionFailure(unavailable, early));
+        final var web = new WebSabrSession.Report(WebSabrSession.Status.AVAILABLE,
+                WebSabrSession.Preparation.NOT_RUN, 0, -1);
+        assertEquals("EXTRACTION_PARSING_WEB_AVAILABLE", YouTubeSabrLiveTest.extractionFailure(
+                new ContentNotAvailableException(sensitive, parsing), web));
         assertEquals("EXTRACTION_SIGN_IN_VERIFICATION",
                 YouTubeSabrLiveTest.extractionFailure(new ContentNotAvailableException(sensitive,
                         new SignInConfirmNotBotException(sensitive))));

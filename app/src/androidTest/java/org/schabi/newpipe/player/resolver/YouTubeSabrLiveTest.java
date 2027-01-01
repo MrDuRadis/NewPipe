@@ -36,6 +36,7 @@ import org.schabi.newpipe.extractor.exceptions.PrivateContentException;
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException;
 import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException;
 import org.schabi.newpipe.extractor.services.youtube.extractors.WebSabrSession;
+import org.schabi.newpipe.extractor.stream.StreamExtractor;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamType;
 import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
@@ -137,22 +138,40 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
                 fallback = "EXTRACTION_IO";
             } else if (cause instanceof StreamInfo.StreamExtractException) {
                 fallback = "EXTRACTION_STREAMS";
+            } else if (cause instanceof ContentNotAvailableException) {
+                // A subclass of ParsingException. A nested cause can still be more specific.
+                fallback = "EXTRACTION_UNAVAILABLE";
             } else if (cause instanceof ParsingException) {
                 fallback = "EXTRACTION_PARSING";
-            } else if (cause instanceof ContentNotAvailableException) {
-                fallback = "EXTRACTION_UNAVAILABLE";
             }
             cause = cause.getCause();
         }
         return fallback;
     }
 
+    static String extractionFailure(final Throwable error,
+                                    final StreamExtractor.StreamDiagnostics diagnostics) {
+        final String category = extractionFailure(error);
+        if (diagnostics instanceof WebSabrSession.Report report
+                && ("EXTRACTION_PARSING".equals(category)
+                || "EXTRACTION_UNAVAILABLE".equals(category))) {
+            return category + (report.webMs() < 0 ? "_BEFORE_WEB"
+                    : "_WEB_" + report.status().name());
+        }
+        return category;
+    }
+
     private MediaSource resolve(final String id) {
         final StreamInfo info;
+        StreamExtractor extractor = null;
         try {
-            info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=" + id);
+            extractor = ServiceList.YouTube.getStreamExtractor(
+                    "https://www.youtube.com/watch?v=" + id);
+            info = StreamInfo.getInfo(extractor);
         } catch (final Exception error) {
-            result = extractionFailure(error);
+            // Read only the state of this same attempt. Do not fetch the page again.
+            result = extractionFailure(error,
+                    extractor == null ? null : extractor.getStreamDiagnostics());
             return null;
         }
         if (!id.equals(info.getId()) || info.getStreamType() != StreamType.VIDEO_STREAM

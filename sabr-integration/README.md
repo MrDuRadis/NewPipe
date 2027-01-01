@@ -467,7 +467,10 @@ covers paced loading. An offline PASS cannot certify YouTube.
 Only a categorical result and playback position are exported by the runner.
 `EXTRACTION_*` classifies failures before source selection by exception type
 (including DNS, TLS, timeout, HTTP, parsing, verification or availability)
-without inspecting potentially sensitive messages. `EXTRACTION_FAILED` is
+without inspecting potentially sensitive messages. Parsing and availability
+errors include `_BEFORE_WEB` or `_WEB_<status>` when the extractor has timing
+diagnostics. This reports the last known WEB state from the same attempt.
+It does not identify which field failed to parse. `EXTRACTION_FAILED` is
 the unknown case. `NO_SABR_*` covers unsuitable sources or WEB statuses.
 `HTTP_403` and `ATTESTATION_REQUIRED` are distinct from transport errors,
 `REBUFFERED` and `TRACK_STALLED`. Missing or skipped results fail the job.
