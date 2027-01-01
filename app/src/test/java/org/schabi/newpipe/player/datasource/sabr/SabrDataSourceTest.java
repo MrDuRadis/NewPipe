@@ -6,6 +6,7 @@ package org.schabi.newpipe.player.datasource.sabr;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -327,6 +328,25 @@ public final class SabrDataSourceTest {
         assertTrue(report.contains("audio READ_FAILED"));
         assertTrue(!report.contains("sig=") && !report.contains("googlevideo"));
         assertTrue(!report.contains(ENDPOINT));
+    }
+
+    @Test
+    public void allowsOnlyOneDirectSwitchBeforePlaybackStarts() {
+        final var pending = new SabrLog(null, false);
+        assertTrue(pending.useDirectOnStartup(1, 5307));
+        assertFalse(pending.useDirectOnStartup(1, 0));
+        assertTrue(pending.snapshot().contains("DIRECT_FALLBACK posMs=5307 code=403"));
+
+        for (final var event : List.of(SabrLog.Event.READY, SabrLog.Event.FIRST_FRAME)) {
+            final var playing = new SabrLog(null, false);
+            playing.player(event, 0, 0);
+            assertFalse(playing.useDirectOnStartup(1, 0));
+            assertEquals(0, playing.fallback());
+        }
+
+        final var stale = new SabrLog(null, false);
+        SabrLog.reset();
+        assertFalse(stale.useDirectOnStartup(1, 0));
     }
 
     @Test

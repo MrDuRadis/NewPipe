@@ -39,7 +39,8 @@ on the same extractor. This does not restore the older extractor version.
 When enabled for on-demand playback the internal resolvers prefer one WEB session with M4A
 audio and, in video mode, supported AVC video. They preserve the app's metadata,
 quality and language choices. Unsupported selections and incomplete sessions can
-use the ordinary URL path before any media request. The transport stops on denial.
+use the ordinary URL path before any media request. On an opening HTTP 403, the
+player may switch to a separate direct source once, as described below.
 Only locally confirmed expiry permits one coordinated renewal. External players
 and download recovery only receive ordinary URIs. SABR downloads are out of scope.
 
