@@ -117,7 +117,7 @@ After a startup 403, look for direct track counts, `DIRECT_FALLBACK`,
 `DIRECT_RESOLVE` and a subsequent first frame. A first frame on the direct
 source does not demonstrate SABR delivery.
 
-The log retains the first 20 events and the latest 76 events in memory.
+The log retains the first 40 events and the latest 76 events in memory.
 An omission marker separates them if the log overflowed. A preloaded item has its own
 log. Turning off WEB SABR invalidates previous reports. Closing the process
 loses them. Clipboard copies are independent. The report excludes video IDs,
@@ -463,9 +463,18 @@ does not establish why the server omitted those segments.
 It requires prior playback progress, a single pending status, clean EOF,
 no unfinished tracks or unknown parts, one fresh policy with cookie,
 a positive track target and maximum interval, and at least half the target
-and 2 s buffered. The local scheduling margin is a quarter of remaining
-media capped at 2 s. The player must advance by that much before another
-request. The existing deadline caps the wait at 30 s. `POLICY_STALLED`
+and 2 s buffered.
+
+On b56a1 video 136 and audio 140 both received controls again after 2 s
+of progress. Playback stopped at 60.728 s. The new experiment schedules the
+same single continuation later, keeping a reserve of one third of the target,
+at least 2 s and any larger per-track minimum (policy fields 5 and 6).
+The advance is capped at 10 s and reduced for short request intervals.
+If there is too little room for progress, the response is terminal.
+`POLICY_RESUME_AT_MS` logs the planned media position, not a wall-clock delay.
+For the observed 15 s targets, the planned positions are 55.875 s for
+video and 64.892 s for audio if playback reaches those positions.
+A pause does not count. The existing deadline caps the wait at 30 s. `POLICY_STALLED`
 ends the load if progress is insufficient. The next request retains the
 completed range and reports a new measured playhead. A second such gap
 before selected media progress is terminal. No session restart, direct
@@ -489,7 +498,8 @@ track, totalling 69,632 ms. A local interceptor supplies confirmed responses
 and a 15 s target. The first video batch contains a part 43 redirect before
 part 42 and media. The interceptor checks the host and request number for
 every batch on both tracks. At 61.44 s buffered, it inserts one policy-only
-exchange per track and checks 2 s of playhead progress before resuming.
+exchange per track and requires the next request in the final 5 s of the
+buffered range. The fixture models resumed delivery, not a live service.
 The test still requires all 17 media batches and now expects 18 requests
 per track. A timeout reports player state and per-track
 request counts and positions. The test checks the final request position, both selected

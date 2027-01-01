@@ -28,6 +28,7 @@ final class SabrSession {
     private final long requestedMs;
     private long endMs;
     private int targetMs;
+    private int minReadaheadMs;
     private int maxIntervalMs;
     private byte[] cookie;
     private int delayMs;
@@ -95,6 +96,7 @@ final class SabrSession {
         multiplePolicies = false;
         delayMs = 0;
         targetMs = 0;
+        minReadaheadMs = 0;
         maxIntervalMs = 0;
         receivedSegment = false;
         policySeen = false;
@@ -121,6 +123,13 @@ final class SabrSession {
                     backoff = input.readInt32();
                     if (backoff < 0 || backoff > MAX_BACKOFF_MS) {
                         throw new IOException("Unsupported SABR backoff");
+                    }
+                    break;
+                case 40:
+                case 48:
+                    final int minimum = input.readInt32();
+                    if (tag == (track.audio ? 40 : 48)) {
+                        minReadaheadMs = Math.max(0, minimum);
                     }
                     break;
                 case 58:
@@ -170,12 +179,22 @@ final class SabrSession {
                 || bufferedMs < Math.max(2000, targetMs / 2)) {
             return false;
         }
-        // Keep enough buffered media for the next exchange. This is a local scheduling
-        // margin, not a server backoff. A pause must not count as playback progress.
-        final long advance = Math.min(2000, bufferedMs / 4);
+        // A second request with ~13 s buffered still returned only controls on b56.
+        // Spend the single continuation later, keeping at least one third of the target
+        // (5 s for a 15 s target) and respecting any larger track-specific minimum.
+        final long reserve = Math.max(minReadaheadMs, Math.max(2000, targetMs / 3));
+        final long limit = Math.min(10000, Math.max(2000, maxIntervalMs / 2));
+        final long advance = Math.min(limit, bufferedMs - reserve);
+        if (advance < Math.min(2000, bufferedMs / 4)) {
+            return false;
+        }
         resumeAtMs = requestPositionMs + advance;
         controlWaits++;
         return true;
+    }
+
+    long resumeAtMs() {
+        return resumeAtMs;
     }
 
     boolean policyWaitReady(final long playerTimeMs) {

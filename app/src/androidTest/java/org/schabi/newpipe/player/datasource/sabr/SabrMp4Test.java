@@ -318,8 +318,11 @@ public final class SabrMp4Test {
                 throw new IOException("Unexpected track mask or buffered segment");
             }
             final long previousMs = lastPlayhead.getAndSet(positionMs);
-            if (request == POLICY_REQUEST + 1 && positionMs < previousMs + 2000) {
-                throw new IOException("Policy request without playback progress");
+            // The fixture only resumes once the 15 s target has drawn down to 5 s.
+            if (request == POLICY_REQUEST + 1 && (positionMs < previousMs + 2000
+                    || positionMs < POLICY_REQUEST * BATCH_MS - 5000
+                    || positionMs >= POLICY_REQUEST * BATCH_MS)) {
+                throw new IOException("Policy request outside the buffered resume window");
             }
 
             final Buffer output = new Buffer();

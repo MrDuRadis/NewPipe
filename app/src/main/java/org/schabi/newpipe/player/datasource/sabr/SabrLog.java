@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Bounded, per-source diagnostics. No free text, URLs, track objects or exceptions. */
 public final class SabrLog {
-    private static final int START_LIMIT = 20;
+    private static final int START_LIMIT = 40;
     private static final int TAIL_LIMIT = 76;
     private static volatile long generation;
     @Nullable private static volatile SabrLog current;
@@ -21,7 +21,8 @@ public final class SabrLog {
         OPEN, BAD_TYPE, OPEN_FAILED, READ_FAILED, FIRST_BYTES, RENEW,
         DIRECT_FALLBACK, DIRECT_RESOLVE, RECOVERY_UNAVAILABLE, RECOVERY_TOO_LATE,
         TRACK_BYTES, SESSION_DELAY_MS, ATTACHED, PLAY_REQUESTED, PAUSE_REQUESTED,
-        PLAYING, NOT_PLAYING, ATTESTATION_BLOCKED, READAHEAD_WAIT_MS, POLICY_STALLED
+        PLAYING, NOT_PLAYING, ATTESTATION_BLOCKED, READAHEAD_WAIT_MS, POLICY_RESUME_AT_MS,
+        POLICY_STALLED
     }
 
     enum BodyType {

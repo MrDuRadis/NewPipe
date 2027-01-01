@@ -1188,18 +1188,84 @@ public final class SabrDataSourceTest {
             template.attachLog(log);
             final var loader = template.forPlayback(end + 6000, null,
                     new SabrAttestationState(),
-                    () -> script.requests.size() < 2 ? position : position + 2000);
+                    () -> script.requests.size() < 2 ? position : end - 5000);
             loader.open(spec());
             assertArrayEquals(bytes(11, 1, 2), drain(loader));
             loader.close();
             assertEquals(3, script.requests.size());
             assertEquals(ENDPOINT + "&rn=2", script.requests.get(2).url().toString());
             assertEquals(position, numericField(messageField(script.body(1), 1), 28));
-            assertEquals(position + 2000, numericField(messageField(script.body(2), 1), 28));
+            assertEquals(end - 5000, numericField(messageField(script.body(2), 1), 28));
             assertArrayEquals(messageField(script.body(1), 3), messageField(script.body(2), 3));
             assertArrayEquals(bytes(56), messageField(messageField(script.body(2), 19), 3));
             assertTrue(log.snapshot().contains("outcome=POLICY_WAIT"));
             assertEquals(0, log.fallback());
+        }
+    }
+
+    @Test
+    public void b56ControlOnlyGapsWaitForTheReserveAndStopOnTheSecondGap()
+            throws IOException {
+        for (final boolean audio : new boolean[]{true, false}) {
+            final long end = audio ? 69892 : 60875;
+            final long position = audio ? 54896 : 45889;
+            final long resume = audio ? 64892 : 55875;
+            // Both tracks received only controls, including status 2 and a 15 s target.
+            final var script = new Script(join(initial(2), timedSegment(1, 0, end)),
+                    policyOnly(true), policyOnly(true));
+            final var track = new SabrTrack("v", 42, 0, "", audio, 1, "x");
+            final var template = new SabrDataSource(ENDPOINT, track, bytes(5), bytes(6), script);
+            final var log = new SabrLog(null, audio);
+            template.attachLog(log);
+            final var samples = new AtomicInteger();
+            final var loader = template.forPlayback(120000, null, new SabrAttestationState(),
+                    () -> {
+                        if (script.requests.size() < 2) {
+                            return position;
+                        }
+                        return samples.getAndIncrement() == 0 ? position + 2000 : resume;
+                    });
+            loader.open(spec());
+            final var failure = assertThrows(SabrDataSource.ProtectionFailure.class,
+                    () -> drain(loader));
+            assertFalse(failure.isAttestationRequired());
+            assertEquals(3, script.requests.size());
+            assertEquals(resume, numericField(messageField(script.body(2), 1), 28));
+            assertArrayEquals(messageField(script.body(1), 3), messageField(script.body(2), 3));
+            assertTrue(log.snapshot().contains("POLICY_RESUME_AT_MS " + resume));
+            assertTrue(log.snapshot().contains("outcome=PROTECTION_PENDING_NO_COMPLETE_MEDIA"));
+            assertEquals(0, log.fallback());
+        }
+    }
+
+    @Test
+    public void respectsTrackMinimumAndResetsItOnTheNextResponse() throws IOException {
+        for (final boolean audio : new boolean[]{true, false}) {
+            final var session = new SabrSession(new SabrTrack("v", 42, 0, "", audio, 1, "x"));
+            session.metadata(bytes(10, 1, 'v', 18, 2, 8, 42, 32, 2));
+            session.start(SabrWire.header(bytes(8, 1, 18, 1, 'v', 24, 42, 64, 1, 112, 1)));
+            session.finish();
+            session.start(SabrWire.header(bytes(8, 2, 18, 1, 'v', 24, 42, 72, 1,
+                    88, 0, 96, 160, 156, 1, 112, 1)));
+            session.finish();
+            // A minimum above the current buffer must never schedule a later POST.
+            session.beginResponse(5000);
+            session.policy(bytes(8, 152, 117, 16, 152, 117, 24, 224, 212, 3,
+                    40, 160, 156, 1, 48, 160, 156, 1, 58, 1, 56));
+            assertFalse(session.planPolicyWait());
+            session.beginResponse(5000);
+            // Audio minimum 8 s, video minimum 10 s.
+            session.policy(bytes(8, 152, 117, 16, 152, 117, 24, 224, 212, 3,
+                    40, 192, 62, 48, 144, 78, 58, 1, 56));
+            assertTrue(session.planPolicyWait());
+            final long resume = audio ? 12000 : 10000;
+            assertEquals(resume, session.resumeAtMs());
+            assertFalse(session.policyWaitReady(7000));
+            assertTrue(session.policyWaitReady(resume));
+            assertEquals(resume - 7000, session.readaheadWaitMs(7000, 1000));
+            assertEquals(100, session.readaheadWaitMs(7000, 29900));
+            session.beginResponse(resume);
+            assertEquals(-1, session.resumeAtMs());
         }
     }
 
@@ -1210,7 +1276,7 @@ public final class SabrDataSourceTest {
                     policyOnly(true), required ? bytes(58, 2, 8, 3) : policyOnly(true));
             final var loader = source(script).forPlayback(80000, null,
                     new SabrAttestationState(),
-                    () -> script.requests.size() < 2 ? 45235 : 47235);
+                    () -> script.requests.size() < 2 ? 45235 : 55233);
             loader.open(spec());
             final var failure = assertThrows(SabrDataSource.ProtectionFailure.class,
                     () -> drain(loader));
@@ -1544,19 +1610,19 @@ public final class SabrDataSourceTest {
         final SabrLog log = new SabrLog(null, false);
         SabrLog.activate(log);
         assertSame(log, SabrLog.latest());
-        for (int i = 0; i < 98; i++) {
+        for (int i = 0; i < 118; i++) {
             log.player(SabrLog.Event.READY, i, 3);
         }
         final String report = log.snapshot();
-        assertEquals(98, report.split("\n").length);
+        assertEquals(118, report.split("\n").length);
         assertTrue(report.contains("dropped=2"));
         assertTrue(report.contains("posMs=0 "));
-        assertTrue(report.contains("posMs=19 "));
+        assertTrue(report.contains("posMs=39 "));
         assertTrue(report.contains("... omitted=2"));
-        assertFalse(report.contains("posMs=20 "));
-        assertFalse(report.contains("posMs=21 "));
-        assertTrue(report.contains("posMs=22 "));
-        assertTrue(report.contains("posMs=97 "));
+        assertFalse(report.contains("posMs=40 "));
+        assertFalse(report.contains("posMs=41 "));
+        assertTrue(report.contains("posMs=42 "));
+        assertTrue(report.contains("posMs=117 "));
         SabrLog.reset();
         SabrLog.activate(log);
         assertNull(SabrLog.latest());
