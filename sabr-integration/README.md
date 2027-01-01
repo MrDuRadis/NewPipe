@@ -380,3 +380,19 @@ when the video request at 62,095 ms of buffered content returns status 3.
 It does not demonstrate a cache failure. Passing these tests cannot verify
 server acceptance. A device run would need to show further complete SABR
 media on both tracks and playback beyond the previous boundary.
+
+### Reproducing the device boundary without network access
+
+The Android transport suite models the four provisional batches ending at
+18,051, 36,569, 57,090 and 62,095 ms. It uses synthetic media bytes and a
+shortened initial delay. In the refusal case, request 5 ends with status 3
+and no more requests. In the confirmation case the fixture supplies status
+1 and three more segments through 92,095 ms. This checks how a native loader
+responds to different server outcomes at the same position. It cannot
+establish which outcome the live service will return.
+
+A socket timeout during pending protection stays distinguishable from
+an explicit status 3. Neither should trigger a generic player reload.
+A sibling that encounters a network failure after a known refusal retains
+the source's terminal decision. Ordinary timeouts outside these states and
+explicit loader cancellation keep their original error types.

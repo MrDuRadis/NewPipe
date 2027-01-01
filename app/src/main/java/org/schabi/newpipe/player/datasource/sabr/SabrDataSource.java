@@ -433,8 +433,29 @@ public final class SabrDataSource extends BaseDataSource {
                 ? SabrLog.BodyType.TEXT : SabrLog.BodyType.OTHER;
     }
 
+    private boolean isCancelled() {
+        return cancelled.getCount() == 0 || Thread.currentThread().isInterrupted();
+    }
+
+    // An OkHttp socket timeout also extends InterruptedIOException. Only an actual
+    // loader cancellation or thread interruption should take the cancellation path.
+    private IOException playbackFailure(final IOException error) {
+        if (isCancelled() || error instanceof ResponseFailure) {
+            return error;
+        }
+        // An admitted sibling may fail after the other track received status 3.
+        // Preserve the terminal decision through ExoPlayer's generic I/O handling.
+        if (attestation.requiresAttestation()) {
+            return new ProtectionFailure(error, true);
+        }
+        if (session != null && session.protectionPending()) {
+            return new ProtectionFailure(error);
+        }
+        return error;
+    }
+
     private void checkCancelled() throws InterruptedIOException {
-        if (cancelled.getCount() == 0 || Thread.currentThread().isInterrupted()) {
+        if (isCancelled()) {
             throw new InterruptedIOException("SABR request cancelled");
         }
     }
@@ -503,7 +524,12 @@ public final class SabrDataSource extends BaseDataSource {
             uri = spec.uri;
             transferStarted(spec);
             return C.LENGTH_UNSET;
-        } catch (final IOException | RuntimeException error) {
+        } catch (final IOException error) {
+            final IOException failure = playbackFailure(error);
+            record(SabrLog.Event.OPEN_FAILED, requestNumber);
+            close();
+            throw failure;
+        } catch (final RuntimeException error) {
             record(SabrLog.Event.OPEN_FAILED, requestNumber);
             close();
             throw error;
@@ -557,15 +583,10 @@ public final class SabrDataSource extends BaseDataSource {
             }
             throw new IncompleteTrackException(opening, error);
         } catch (final IOException error) {
-            // Do not turn a stalled pending session into a fresh automatic playback attempt.
-            final boolean pendingProtection = session != null && session.protectionPending();
+            final IOException failure = playbackFailure(error);
             record(SabrLog.Event.READ_FAILED, requestNumber);
             close();
-            if (pendingProtection && !(error instanceof ResponseFailure)
-                    && !(error instanceof InterruptedIOException)) {
-                throw new ProtectionFailure(error);
-            }
-            throw error;
+            throw failure;
         } catch (final RuntimeException error) {
             record(SabrLog.Event.READ_FAILED, requestNumber);
             close();

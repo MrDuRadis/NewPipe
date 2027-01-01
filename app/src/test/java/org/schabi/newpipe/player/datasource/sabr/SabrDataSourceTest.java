@@ -33,6 +33,7 @@ import org.junit.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -585,6 +586,70 @@ public final class SabrDataSourceTest {
     }
 
     @Test
+    public void pendingTimeoutCannotBecomeAnAutomaticPlayerReload() throws IOException {
+        final var script = new Script(join(bytes(58, 2, 8, 2), initial(2), segment(1, 0, 12)));
+        final var timeout = new SocketTimeoutException("fixture");
+        final var stalled = mock(Call.class);
+        when(stalled.execute()).thenThrow(timeout);
+        final var loader = source(request -> script.requests.isEmpty()
+                ? script.newCall(request) : stalled);
+        loader.open(spec());
+        final var failure = assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> drain(loader));
+        assertFalse(failure.isAttestationRequired());
+        assertSame(timeout, failure.getCause());
+        assertSame(failure, SabrDataSource.ResponseFailure.find(new IOException(failure)));
+        assertNull(loader.getUri());
+        verify(stalled).execute();
+    }
+
+    @Test
+    public void siblingRequirementSurvivesTransportFailureDuringOpenAndRead() throws IOException {
+        for (final boolean duringOpen : new boolean[]{true, false}) {
+            final var state = new SabrAttestationState();
+            final var error = new IOException("fixture");
+            final var failing = mock(Call.class);
+            when(failing.execute()).thenAnswer(invocation -> {
+                state.requireAttestation();
+                throw error;
+            });
+            final var script = new Script(join(initial(2), segment(1, 0, 12)));
+            final var template = source(request -> duringOpen || !script.requests.isEmpty()
+                    ? failing : script.newCall(request));
+            final var loader = template.forPlayback(20, null, state);
+            final var failure = assertThrows(SabrDataSource.ProtectionFailure.class, () -> {
+                loader.open(spec());
+                drain(loader);
+            });
+            assertTrue(failure.isAttestationRequired());
+            assertSame(error, failure.getCause());
+            assertEquals(duringOpen ? 0 : 1, script.requests.size());
+            assertNull(loader.getUri());
+            verify(failing).execute();
+        }
+    }
+
+    @Test
+    public void ordinaryTimeoutAndExplicitCancellationRetainTheirOriginalErrors()
+            throws IOException {
+        final var timeout = new SocketTimeoutException("fixture");
+        final var stalled = mock(Call.class);
+        when(stalled.execute()).thenThrow(timeout);
+        final var normal = source(request -> stalled);
+        assertSame(timeout, assertThrows(SocketTimeoutException.class, () -> normal.open(spec())));
+
+        final var script = new Script(join(bytes(58, 2, 8, 2), initial(2), segment(1, 0, 12)));
+        final var pending = source(script);
+        pending.open(spec());
+        final var data = new byte[1];
+        assertEquals(1, pending.read(data, 0, 1));
+        pending.cancel();
+        assertThrows(InterruptedIOException.class, () -> drain(pending));
+        assertEquals(1, script.requests.size());
+        assertNull(pending.getUri());
+    }
+
+    @Test
     public void pendingResponseWithoutMediaOrServerWaitDoesNotReplay() throws IOException {
         final var script = new Script(bytes(47, 0, 58, 2, 8, 2));
         final var log = new SabrLog(null, true);
@@ -947,18 +1012,83 @@ public final class SabrDataSourceTest {
     }
 
     private static byte[] tenSecondSegment(final int number) throws IOException {
+        return timedSegment(number, (number - 1) * 10000L, 10000);
+    }
+
+    private static byte[] timedSegment(final int number, final long start, final long duration)
+            throws IOException {
         final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         final CodedOutputStream header = CodedOutputStream.newInstance(bytes);
         header.writeUInt32(1, 2);
         header.writeString(2, "v");
         header.writeInt32(3, 42);
         header.writeInt32(9, number);
-        header.writeInt64(11, (number - 1) * 10000L);
-        header.writeInt64(12, 10000);
+        header.writeInt64(11, start);
+        header.writeInt64(12, duration);
         header.writeInt64(14, 1);
         header.flush();
         return join(bytes(20, bytes.size()), bytes.toByteArray(),
                 bytes(21, 2, 2, number, 22, 1, 2));
+    }
+
+    // Match the b36a1 video response boundaries. Segment subdivisions and media are
+    // synthetic, the server wait is shortened and no real session data is used.
+    private static byte[] pendingBatch(final int first, final int count,
+                                       final long start, final long end) throws IOException {
+        final Buffer result = new Buffer().write(bytes(58, 2, 8, 2));
+        if (first == 1) {
+            result.write(initial(15));
+        }
+        for (int i = 0; i < count; i++) {
+            final long from = start + (end - start) * i / count;
+            final long to = start + (end - start) * (i + 1) / count;
+            result.write(timedSegment(first + i, from, to - from));
+        }
+        return result.readByteArray();
+    }
+
+    @Test
+    public void sameBufferedBoundaryContinuesOnlyWithSuppliedMediaAfterConfirmation()
+            throws IOException {
+        for (final boolean required : new boolean[]{true, false}) {
+            final var script = new Script(bytes(35, 2, 32, 1),
+                    pendingBatch(1, 3, 0, 18051),
+                    pendingBatch(4, 4, 18051, 36569),
+                    pendingBatch(8, 4, 36569, 57090),
+                    pendingBatch(12, 1, 57090, 62095),
+                    required ? bytes(47, 0, 58, 4, 8, 3, 16, 10)
+                            : join(bytes(47, 0, 58, 2, 8, 1), timedSegment(13, 62095, 10000)),
+                    timedSegment(14, 72095, 10000), timedSegment(15, 82095, 10000));
+            final var video = new SabrTrack("v", 42, 0, "", false, 1, "x");
+            final var source = new SabrDataSource(ENDPOINT, video, bytes(5), bytes(6), script);
+            final var log = new SabrLog(null, true);
+            source.attachLog(log);
+            final var loader = source.forPlayback(92095);
+            loader.open(spec());
+            try {
+                final byte[] data = new byte[1];
+                for (int i = 0; i <= 12; i++) {
+                    assertEquals(1, loader.read(data, 0, 1));
+                    assertEquals(i == 0 ? 11 : i, data[0]);
+                }
+                if (required) {
+                    final var failure = assertThrows(SabrDataSource.ProtectionFailure.class,
+                            () -> drain(loader));
+                    assertTrue(failure.isAttestationRequired());
+                    assertEquals(6, script.requests.size());
+                    assertTrue(log.snapshot().contains("outcome=ATTESTATION_REQUIRED"));
+                } else {
+                    assertArrayEquals(bytes(13, 14, 15), drain(loader));
+                    assertEquals(8, script.requests.size());
+                    assertTrue(log.snapshot().contains("STREAM_PROTECTION(status=1"));
+                }
+                assertTrue(log.snapshot().contains("video REQUEST 5 itag=42 endMs=62095"
+                        + " lastSegment=12"));
+                assertEquals(0, log.fallback());
+            } finally {
+                loader.close();
+            }
+        }
     }
 
     @Test
