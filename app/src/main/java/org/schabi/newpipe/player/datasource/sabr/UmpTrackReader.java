@@ -39,6 +39,10 @@ final class UmpTrackReader {
     private static final int LOG_HEADERS = 8;
     private static final int LOG_CONTROLS = 6;
 
+    enum RedirectRejection {
+        MALFORMED, DUPLICATE, UNKNOWN_PART, INCOMPLETE_TRACK, DESTINATION, EXPIRED, LOOP, LIMIT
+    }
+
     enum Outcome {
         OPEN, COMPLETE, CONTROL_WAIT, CONTROL_ERROR, EMPTY, NO_SELECTED_HEADER,
         MISSING_END, TRUNCATED, INTERRUPTED_IO, IO_ERROR, PROTECTION_UNCONFIRMED,
@@ -88,7 +92,7 @@ final class UmpTrackReader {
     private boolean ended;
     private boolean unknownPart;
     private boolean requestMetadata;
-    private boolean formatMetadata;
+    private RedirectRejection redirectRejection;
     private String redirect;
     private boolean playbackStartPolicy;
     private boolean protectionPending;
@@ -161,7 +165,14 @@ final class UmpTrackReader {
             // Commit a route only at a clean response boundary. A trailing refusal wins.
             if (redirect != null) {
                 if (unknownPart) {
-                    throw rejectRedirect();
+                    throw rejectRedirect(RedirectRejection.UNKNOWN_PART);
+                }
+                // A route changes the next request, not the contents of this response.
+                // Require MEDIA_END even for interleaved tracks we did not select.
+                for (final boolean open : active) {
+                    if (open) {
+                        throw rejectRedirect(RedirectRejection.INCOMPLETE_TRACK);
+                    }
                 }
                 outcome = Outcome.REDIRECT;
                 ended = true;
@@ -217,10 +228,6 @@ final class UmpTrackReader {
         if (length > MAX_PART) {
             throw new IOException("Excessive UMP part size");
         }
-        if (redirect != null && (type == MEDIA_HEADER || type == MEDIA || type == MEDIA_END
-                || type == FORMAT_METADATA)) {
-            throw rejectRedirect();
-        }
         switch (type) {
             case MEDIA_HEADER:
                 start(SabrWire.header(metadata(length)));
@@ -272,7 +279,6 @@ final class UmpTrackReader {
                 readControl(type, length);
                 break;
             case FORMAT_METADATA:
-                formatMetadata = true;
                 if (session != null) {
                     session.metadata(metadata(length));
                 } else {
@@ -285,15 +291,17 @@ final class UmpTrackReader {
                 discard(length);
                 break;
             case REDIRECT:
-                if (session == null || redirect != null || selectedHeaders != 0
-                        || otherHeaders != 0 || formatMetadata || length > MAX_METADATA) {
-                    throw rejectRedirect();
+                if (redirect != null) {
+                    throw rejectRedirect(RedirectRejection.DUPLICATE);
+                }
+                if (session == null || length > MAX_METADATA) {
+                    throw rejectRedirect(RedirectRejection.MALFORMED);
                 }
                 final byte[] payload = metadata(length);
                 try {
                     redirect = SabrWire.redirect(payload);
                 } catch (final IOException invalid) {
-                    throw rejectRedirect();
+                    throw rejectRedirect(RedirectRejection.MALFORMED);
                 }
                 break;
             case SERVER_ERROR:
@@ -314,7 +322,8 @@ final class UmpTrackReader {
         return outcome == Outcome.REDIRECT ? redirect : null;
     }
 
-    ControlException rejectRedirect() {
+    ControlException rejectRedirect(final RedirectRejection reason) {
+        redirectRejection = reason;
         outcome = Outcome.REDIRECT_REJECTED;
         return new ControlException(new IOException("Invalid SABR redirect"));
     }
@@ -454,7 +463,8 @@ final class UmpTrackReader {
                 + " itagSample="
                 + sample(headerSample, selectedHeaders + otherHeaders > LOG_HEADERS)
                 + " controls=" + sample(controlSample, controlParts > LOG_CONTROLS)
-                + " protection=" + protection + " protectionPending=" + protectionPending;
+                + " protection=" + protection + " protectionPending=" + protectionPending
+                + (redirectRejection == null ? "" : " redirectReason=" + redirectRejection);
     }
 
     private static String sample(final StringBuilder values, final boolean omitted) {

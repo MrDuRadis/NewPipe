@@ -14,6 +14,7 @@ import com.google.android.exoplayer2.upstream.BaseDataSource;
 import com.google.android.exoplayer2.upstream.DataSpec;
 
 import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics;
+import org.schabi.newpipe.player.datasource.sabr.UmpTrackReader.RedirectRejection;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -336,14 +337,21 @@ public final class SabrDataSource extends BaseDataSource {
 
     // Only the server's UMP control can move this track. HTTP redirects stay disabled.
     private void acceptRedirect(final String target) throws IOException {
-        final HttpUrl next = withoutRequestNumber(destination(target));
-        if (redirects.size() >= MAX_REDIRECTS || next.equals(withoutRequestNumber(active.endpoint))
-                || redirects.contains(next)) {
-            throw new IOException("Repeated or excessive SABR redirect");
+        if (redirects.size() >= MAX_REDIRECTS) {
+            throw reader.rejectRedirect(RedirectRejection.LIMIT);
         }
-        routeExpiry = expiry(next);
+        final HttpUrl next;
+        try {
+            next = withoutRequestNumber(destination(target));
+            routeExpiry = expiry(next);
+        } catch (final IOException invalid) {
+            throw reader.rejectRedirect(RedirectRejection.DESTINATION);
+        }
+        if (next.equals(withoutRequestNumber(active.endpoint)) || redirects.contains(next)) {
+            throw reader.rejectRedirect(RedirectRejection.LOOP);
+        }
         if (routeExpired()) {
-            throw new ExpiredSessionException();
+            throw reader.rejectRedirect(RedirectRejection.EXPIRED);
         }
         redirects.add(next);
     }
@@ -519,11 +527,7 @@ public final class SabrDataSource extends BaseDataSource {
     private void nextResponse() throws IOException {
         final String target = reader.redirect();
         if (target != null) {
-            try {
-                acceptRedirect(target);
-            } catch (final IOException invalid) {
-                throw reader.rejectRedirect();
-            }
+            acceptRedirect(target);
         }
         closeResponse();
         checkAttestation();

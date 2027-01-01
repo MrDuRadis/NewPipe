@@ -524,6 +524,111 @@ public final class SabrDataSourceTest {
     }
 
     @Test
+    public void preservesVideoMetadataAcrossRedirectAndReadsTheNextResponse() throws IOException {
+        final String next = "https://r2.googlevideo.com/videoplayback?sig=private";
+        // API 37 b49a1: 47, 58, 52, 53, 35, 43, 42. The log stops at part 42.
+        // No repeated format information on the next host for synthetic video itag 298.
+        final byte[] policy = bytes(47, 0, 58, 2, 8, 2, 52, 0, 53, 0,
+                35, 6, 16, 152, 117, 58, 1, 56);
+        final byte[] metadata = bytes(42, 10, 10, 1, 'v', 18, 3, 8, 170, 2, 32, 1);
+        final byte[] media = bytes(
+                20, 12, 8, 1, 18, 1, 'v', 24, 170, 2, 64, 1, 112, 1,
+                21, 2, 1, 11, 22, 1, 1,
+                20, 16, 8, 2, 18, 1, 'v', 24, 170, 2, 72, 1, 88, 0, 96, 10, 112, 1,
+                21, 2, 2, 12, 22, 1, 2);
+        final var script = new Script(bytes(35, 2, 32, 1),
+                join(policy, redirect(next), metadata), media);
+        final var source = new SabrDataSource(ENDPOINT,
+                new SabrTrack("v", 298, 0, "", false, 1, "x"), bytes(5), bytes(6), script);
+        final var log = new SabrLog(null, true);
+        source.attachLog(log);
+        source.open(spec());
+        assertArrayEquals(bytes(11, 12), drain(source));
+        source.close();
+        assertEquals(3, script.requests.size());
+        assertEquals(next + "&rn=2", script.requests.get(2).url().toString());
+        assertArrayEquals(bytes(56), messageField(messageField(script.body(2), 19), 3));
+        assertTrue(log.snapshot().contains("outcome=REDIRECT parts=7"));
+        assertTrue(log.snapshot().contains("outcome=COMPLETE_PENDING"));
+        assertFalse(log.snapshot().contains("private"));
+    }
+
+    @Test
+    public void redirectsOnlyAfterConsumingAndReportingCompleteMedia() throws IOException {
+        final String next = ENDPOINT + "&route=other";
+        final byte[] route = redirect(next);
+        final byte[] other = bytes(20, 7, 8, 3, 18, 1, 'v', 24, 43,
+                21, 2, 3, 99, 22, 1, 3);
+        final byte[] media = join(initial(2), other, segment(1, 0, 12));
+        for (final byte[] response : new byte[][]{join(route, media), join(media, route)}) {
+            final var script = new Script(response, segment(2, 10, 13));
+            final var source = source(script);
+            source.open(spec());
+            final byte[] data = new byte[2];
+            assertEquals(1, source.read(data, 0, 1));
+            assertEquals(1, source.read(data, 1, 1));
+            assertArrayEquals(bytes(11, 12), data);
+            assertEquals(1, script.requests.size());
+            assertArrayEquals(bytes(13), drain(source));
+            source.close();
+            assertEquals(next + "&rn=1", script.requests.get(1).url().toString());
+            final byte[] range = messageField(script.body(1), 3);
+            assertEquals(10, numericField(range, 3));
+            assertEquals(1, numericField(range, 5));
+        }
+    }
+
+    @Test
+    public void avoidsAnotherRequestWhenRedirectAccompaniesTheFinalSegment() throws IOException {
+        final var script = new Script(join(redirect(ENDPOINT + "&route=other"),
+                initial(1), segment(1, 0, 12)));
+        final var source = source(script);
+        source.open(spec());
+        assertArrayEquals(bytes(11, 12), drain(source));
+        assertEquals(1, script.requests.size());
+        source.close();
+    }
+
+    @Test
+    public void refusesRedirectWithUnfinishedSelectedOrInterleavedTrack() throws IOException {
+        final byte[] route = redirect(ENDPOINT + "&route=other");
+        final byte[] open = bytes(20, 15, 8, 2, 18, 1, 'v', 24, 42, 72, 1,
+                88, 0, 96, 10, 112, 1, 21, 2, 2, 12);
+        final byte[] other = bytes(20, 7, 8, 3, 18, 1, 'v', 24, 43);
+        for (final byte[] unfinished : new byte[][]{open, other}) {
+            final var script = new Script(join(route, initial(2), unfinished));
+            final var source = source(script);
+            final var log = new SabrLog(null, true);
+            source.attachLog(log);
+            source.open(spec());
+            assertThrows(SabrDataSource.ControlFailure.class, () -> drain(source));
+            assertTrue(log.snapshot().contains("redirectReason=INCOMPLETE_TRACK"));
+            assertEquals(1, script.requests.size());
+        }
+    }
+
+    @Test
+    public void refusalAfterRedirectAndMediaStillStopsTheSession() throws IOException {
+        final var script = new Script(join(redirect(ENDPOINT + "&route=other"),
+                initial(2), segment(1, 0, 12), bytes(58, 2, 8, 3)));
+        final var source = source(script);
+        source.open(spec());
+        assertTrue(assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> drain(source)).isAttestationRequired());
+        assertEquals(1, script.requests.size());
+    }
+
+    @Test
+    public void rejectsConflictingFormatBeforeSwitchingHost() throws IOException {
+        final var script = new Script(join(initial(2), redirect(ENDPOINT + "&route=other"),
+                bytes(42, 9, 10, 1, 'v', 18, 2, 8, 42, 32, 3)));
+        final var source = source(script);
+        source.open(spec());
+        assertThrows(IOException.class, () -> drain(source));
+        assertEquals(1, script.requests.size());
+    }
+
+    @Test
     public void refusesInvalidRedirectsBeforeTheNextCall() throws IOException {
         for (final String target : new String[]{"", "http://r1.googlevideo.com/videoplayback",
                 "https://r1.googlevideo.com.example.org/videoplayback",
@@ -540,16 +645,17 @@ public final class SabrDataSourceTest {
                     () -> drain(source));
             assertFalse(error.isOpeningOf(log));
             assertTrue(log.snapshot().contains("outcome=REDIRECT_REJECTED"));
+            assertTrue(log.snapshot().contains("redirectReason="));
             assertFalse(log.snapshot().contains("secret"));
             assertEquals(1, script.requests.size());
         }
     }
 
     @Test
-    public void rejectsMixedAmbiguousAndTruncatedRedirectResponses() throws IOException {
+    public void rejectsAmbiguousAndTruncatedRedirectResponses() throws IOException {
         final byte[] route = redirect(ENDPOINT + "&other=1");
-        for (final byte[] response : new byte[][]{join(route, route), join(route, initial(1)),
-                join(initial(1), route), join(route, bytes(85, 0)), join(route, bytes(58)),
+        for (final byte[] response : new byte[][]{join(route, route),
+                join(route, bytes(85, 0)), join(route, bytes(58)),
                 bytes(43, 6, 10, 1, 'a', 10, 1, 'b'), bytes(43, 5, 10, 3, 'a')}) {
             final var script = new Script(response);
             final var source = source(script);
