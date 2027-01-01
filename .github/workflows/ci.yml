@@ -44,7 +44,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: MrDuRadis/NewPipeExtractor
-          ref: 7429614e381d248c3b6276fd11feeefd9763c410
+          ref: e7ced28646b790375a9f6c54c02e59249d78749e
           path: NewPipeExtractor
           persist-credentials: false
       - uses: gradle/actions/wrapper-validation@v6
@@ -137,7 +137,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: MrDuRadis/NewPipeExtractor
-          ref: 7429614e381d248c3b6276fd11feeefd9763c410
+          ref: e7ced28646b790375a9f6c54c02e59249d78749e
           path: NewPipeExtractor
           persist-credentials: false
 
@@ -177,6 +177,7 @@ jobs:
               "renewsBothTracksOnceAtTheFragmentBoundary",
               "resolvesWebInBothPlayersAndPreservesQueueMetadata",
               "showsTheActualFallbackWithoutChangingQualityIndices",
+              "distinguishesWebFailuresForEachItem",
               "fallsBackBeforePlaybackWhenWebSessionIsIncomplete",
           }
           found = set()
