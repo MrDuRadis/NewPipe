@@ -19,7 +19,9 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.ConnectException;
 import java.net.UnknownHostException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
@@ -50,6 +52,9 @@ public final class SabrDataSource extends BaseDataSource {
             .callTimeout(30, TimeUnit.SECONDS)
             .build();
 
+    private static final int MAX_REDIRECTS = 3;
+    private final List<HttpUrl> redirects = new ArrayList<>();
+    private long routeExpiry = -1;
     private final SabrTrack track;
     private final Call.Factory calls;
     private final HttpUrl endpoint;
@@ -97,6 +102,13 @@ public final class SabrDataSource extends BaseDataSource {
         attestation = new SabrAttestationState();
         this.calls = calls;
         this.track = track;
+        this.endpoint = destination(endpoint);
+        expirySeconds = expiry(this.endpoint);
+        this.config = config.clone();
+        this.token = token.clone();
+    }
+
+    private static HttpUrl destination(final String endpoint) throws IOException {
         final HttpUrl url = HttpUrl.parse(endpoint);
         if (url == null || !url.isHttps() || url.port() != 443
                 || !url.host().endsWith(".googlevideo.com")
@@ -105,10 +117,7 @@ public final class SabrDataSource extends BaseDataSource {
                 || url.fragment() != null || url.queryParameterNames().contains("pot")) {
             throw new IOException("Invalid SABR destination");
         }
-        this.endpoint = url;
-        expirySeconds = expiry(url);
-        this.config = config.clone();
-        this.token = token.clone();
+        return url;
     }
 
     private SabrDataSource(final SabrDataSource template, final long durationMs,
@@ -321,10 +330,40 @@ public final class SabrDataSource extends BaseDataSource {
         }
     }
 
+    private static HttpUrl withoutRequestNumber(final HttpUrl url) {
+        return url.newBuilder().removeAllQueryParameters("rn").build();
+    }
+
+    // Only the server's UMP control can move this track. HTTP redirects stay disabled.
+    private void acceptRedirect(final String target) throws IOException {
+        final HttpUrl next = withoutRequestNumber(destination(target));
+        if (redirects.size() >= MAX_REDIRECTS || next.equals(withoutRequestNumber(active.endpoint))
+                || redirects.contains(next)) {
+            throw new IOException("Repeated or excessive SABR redirect");
+        }
+        routeExpiry = expiry(next);
+        if (routeExpired()) {
+            throw new ExpiredSessionException();
+        }
+        redirects.add(next);
+    }
+
+    private boolean routeExpired() {
+        return routeExpiry >= 0 && active.nowMs.getAsLong() / 1000L >= routeExpiry;
+    }
+
+    private void resetRoute() {
+        redirects.clear();
+        routeExpiry = -1;
+    }
+
     private void exchange() throws IOException {
         // Recheck after each server backoff and each seek, before creating the HTTP call.
         checkCancelled();
         checkAttestation();
+        if (routeExpired()) {
+            throw new ControlFailure(new ExpiredSessionException());
+        }
         if (active.expired()) {
             if (session.protectionPending()) {
                 throw new ProtectionFailure(new ExpiredSessionException());
@@ -343,11 +382,14 @@ public final class SabrDataSource extends BaseDataSource {
             if (!fresh.replaces(this)) {
                 throw new ExpiredSessionException();
             }
+            resetRoute();
             session.resetPolicy();
             requestNumber = 0;
             active = fresh;
         }
-        final HttpUrl url = active.endpoint.newBuilder()
+        final HttpUrl route = redirects.isEmpty() ? active.endpoint
+                : redirects.get(redirects.size() - 1);
+        final HttpUrl url = route.newBuilder()
                 .setQueryParameter("rn", Long.toString(requestNumber))
                 .build();
         final long playerTimeMs = session.playerTimeMs(
@@ -475,6 +517,14 @@ public final class SabrDataSource extends BaseDataSource {
     }
 
     private void nextResponse() throws IOException {
+        final String target = reader.redirect();
+        if (target != null) {
+            try {
+                acceptRedirect(target);
+            } catch (final IOException invalid) {
+                throw reader.rejectRedirect();
+            }
+        }
         closeResponse();
         checkAttestation();
         if (session.delayMs() > 0) {
@@ -666,6 +716,7 @@ public final class SabrDataSource extends BaseDataSource {
     public void close() {
         closeResponse();
         session = null;
+        resetRoute();
         if (uri != null) {
             uri = null;
             transferEnded();

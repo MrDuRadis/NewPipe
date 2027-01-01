@@ -26,6 +26,8 @@ final class UmpTrackReader {
     private static final int SEEK = 45;
     private static final int RELOAD = 46;
     private static final int PLAYBACK_START_POLICY = 47;
+    private static final int REQUEST_IDENTIFIER = 52;
+    private static final int REQUEST_CANCELLATION_POLICY = 53;
     private static final int CONTEXT_UPDATE = 57;
     private static final int PROTECTION = 58;
     private static final int CONTEXT_SENDING_POLICY = 59;
@@ -41,7 +43,7 @@ final class UmpTrackReader {
         OPEN, COMPLETE, CONTROL_WAIT, CONTROL_ERROR, EMPTY, NO_SELECTED_HEADER,
         MISSING_END, TRUNCATED, INTERRUPTED_IO, IO_ERROR, PROTECTION_UNCONFIRMED,
         COMPLETE_PENDING, PROTECTION_PENDING_WAIT, PROTECTION_PENDING_NO_COMPLETE_MEDIA,
-        ATTESTATION_REQUIRED
+        ATTESTATION_REQUIRED, REDIRECT, REDIRECT_REJECTED
     }
 
     /** Clean response boundary reached without a complete selected segment. */
@@ -85,6 +87,9 @@ final class UmpTrackReader {
     private boolean completed;
     private boolean ended;
     private boolean unknownPart;
+    private boolean requestMetadata;
+    private boolean formatMetadata;
+    private String redirect;
     private boolean playbackStartPolicy;
     private boolean protectionPending;
     private Outcome outcome = Outcome.OPEN;
@@ -153,11 +158,21 @@ final class UmpTrackReader {
     private void nextPart() throws IOException {
         final int first = input.read();
         if (first < 0) {
+            // Commit a route only at a clean response boundary. A trailing refusal wins.
+            if (redirect != null) {
+                if (unknownPart) {
+                    throw rejectRedirect();
+                }
+                outcome = Outcome.REDIRECT;
+                ended = true;
+                return;
+            }
             if (session != null && current == -1 && !completed
                     && selectedHeaders == 0 && otherHeaders == 0
                     && session.hasControlWait()) {
                 try {
-                    if (unknownPart || (playbackStartPolicy && !protectionPending)) {
+                    if (unknownPart || requestMetadata
+                            || (playbackStartPolicy && !protectionPending)) {
                         throw new IOException("Unknown part in SABR control response");
                     }
                     session.controlWait();
@@ -201,6 +216,10 @@ final class UmpTrackReader {
         }
         if (length > MAX_PART) {
             throw new IOException("Excessive UMP part size");
+        }
+        if (redirect != null && (type == MEDIA_HEADER || type == MEDIA || type == MEDIA_END
+                || type == FORMAT_METADATA)) {
+            throw rejectRedirect();
         }
         switch (type) {
             case MEDIA_HEADER:
@@ -253,13 +272,30 @@ final class UmpTrackReader {
                 readControl(type, length);
                 break;
             case FORMAT_METADATA:
+                formatMetadata = true;
                 if (session != null) {
                     session.metadata(metadata(length));
                 } else {
                     discard(length);
                 }
                 break;
+            case REQUEST_IDENTIFIER:
+            case REQUEST_CANCELLATION_POLICY:
+                requestMetadata = true;
+                discard(length);
+                break;
             case REDIRECT:
+                if (session == null || redirect != null || selectedHeaders != 0
+                        || otherHeaders != 0 || formatMetadata || length > MAX_METADATA) {
+                    throw rejectRedirect();
+                }
+                final byte[] payload = metadata(length);
+                try {
+                    redirect = SabrWire.redirect(payload);
+                } catch (final IOException invalid) {
+                    throw rejectRedirect();
+                }
+                break;
             case SERVER_ERROR:
             case SEEK:
             case RELOAD:
@@ -272,6 +308,15 @@ final class UmpTrackReader {
                 discard(length);
                 break;
         }
+    }
+
+    String redirect() {
+        return outcome == Outcome.REDIRECT ? redirect : null;
+    }
+
+    ControlException rejectRedirect() {
+        outcome = Outcome.REDIRECT_REJECTED;
+        return new ControlException(new IOException("Invalid SABR redirect"));
     }
 
     private void readProtection(final int length) throws IOException {

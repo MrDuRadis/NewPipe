@@ -33,6 +33,19 @@ final class SabrWire {
         boolean partial;
     }
 
+    // SabrRedirect.url (field 1). Reject ambiguous targets, including duplicate fields.
+    static String redirect(final byte[] bytes) throws IOException {
+        final CodedInputStream input = CodedInputStream.newInstance(bytes);
+        if (input.readTag() != 10) {
+            throw new IOException("Missing SABR redirect URL");
+        }
+        final String url = input.readStringRequireUtf8();
+        if (url.isEmpty() || !input.isAtEnd()) {
+            throw new IOException("Invalid SABR redirect message");
+        }
+        return url;
+    }
+
     static Header header(final byte[] bytes) throws IOException {
         final CodedInputStream input = CodedInputStream.newInstance(bytes);
         final Header result = new Header();
