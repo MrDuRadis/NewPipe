@@ -10,6 +10,8 @@ import static org.junit.Assert.assertTrue;
 import static org.schabi.newpipe.extractor.ServiceList.YouTube;
 
 import android.content.Context;
+import android.view.View;
+import android.widget.PopupMenu;
 
 import androidx.preference.PreferenceManager;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -34,6 +36,8 @@ import org.schabi.newpipe.extractor.stream.StreamingProtocol;
 import org.schabi.newpipe.extractor.stream.deliverysource.uri.HttpDeliverySource;
 import org.schabi.newpipe.extractor.stream.deliverysource.uri.UriObject;
 import org.schabi.newpipe.extractor.stream.impl.UriAudioStream;
+import org.schabi.newpipe.extractor.stream.impl.UriMuxedStream;
+import org.schabi.newpipe.extractor.stream.impl.base.BaseVideoStreamImpl;
 import org.schabi.newpipe.extractor.stream.interfaces.base.BaseVideoStream;
 import org.schabi.newpipe.extractor.stream.mediaformat.AudioMediaFormat;
 import org.schabi.newpipe.extractor.stream.mediaformat.VideoMediaFormat;
@@ -42,6 +46,7 @@ import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
 import org.schabi.newpipe.player.stream.StreamCatalog;
 import org.schabi.newpipe.player.stream.VideoStream;
+import org.schabi.newpipe.player.ui.VideoQualityMenu;
 
 import java.util.List;
 import java.util.Locale;
@@ -108,11 +113,8 @@ public final class SabrResolverTest {
         return tag;
     }
 
-    @Test
-    public void resolvesWebInBothPlayersAndPreservesQueueMetadata() {
-        final StreamInfo info = info("Ag==");
-        final var data = new PlayerDataSource(context, null);
-        final var player = new VideoPlaybackResolver(context, data,
+    private VideoPlaybackResolver videoPlayer(final PlayerDataSource data) {
+        return new VideoPlaybackResolver(context, data,
                 new VideoPlaybackResolver.QualityResolver() {
                     @Override
                     public int getDefaultResolutionIndex(final List<VideoStream> videos) {
@@ -125,6 +127,57 @@ public final class SabrResolverTest {
                         return 0;
                     }
                 });
+    }
+
+    @Test
+    public void showsTheActualFallbackWithoutChangingQualityIndices() {
+        final var data = new PlayerDataSource(context, null);
+        final var player = videoPlayer(data);
+        final var info = info("Ag==");
+        final var manifest = (YoutubeSabrStream) info.getStreams().get(0);
+        final var muxedVideo = new BaseVideoStreamImpl(null, null, null, false,
+                VideoMediaFormat.MP4, BaseVideoStream.ProjectionType.RECTANGULAR,
+                null, 1280, 720, 30, "avc1.4d401f", false);
+        final var direct = new UriMuxedStream("primary", null, null,
+                List.of(muxedVideo), null, null, null,
+                endpoint(HttpDeliverySource.HttpMethod.GET), StreamingProtocol.PROGRESSIVE);
+        info.setStreams(List.of(direct));
+        final var directTag = MediaItemTag.from(player.resolve(info).getMediaItem()).get();
+        assertEquals(R.string.sabr_no_session,
+                directTag.getMaybeQuality().get().getSabrFallback());
+
+        info.setStreams(List.of(direct, manifest));
+        player.setPlaybackQuality("1080p");
+        final var unavailable = MediaItemTag.from(player.resolve(info).getMediaItem()).get();
+        assertEquals(R.string.sabr_resolution,
+                unavailable.getMaybeQuality().get().getSabrFallback());
+        player.setPlaybackQuality(null);
+        final var active = tag(player.resolve(info), info);
+
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            final var menu = new PopupMenu(context, new View(context)).getMenu();
+            VideoQualityMenu.populate(menu, 69, directTag, true);
+            assertEquals(2, menu.size());
+            assertFalse(menu.getItem(0).isEnabled());
+            assertEquals(context.getString(R.string.sabr_no_session), menu.getItem(0).getTitle());
+            assertEquals(0, menu.getItem(1).getItemId());
+            assertEquals(69, menu.getItem(1).getGroupId());
+            VideoQualityMenu.populate(menu, 69, unavailable, true);
+            assertEquals(context.getString(R.string.sabr_resolution), menu.getItem(0).getTitle());
+            VideoQualityMenu.populate(menu, 69, active, true);
+            assertEquals(1, menu.size());
+            assertTrue(menu.getItem(0).getTitle().toString().startsWith("SABR "));
+            VideoQualityMenu.populate(menu, 69, directTag, false);
+            assertEquals(1, menu.size());
+            assertTrue(menu.getItem(0).isEnabled());
+        });
+    }
+
+    @Test
+    public void resolvesWebInBothPlayersAndPreservesQueueMetadata() {
+        final StreamInfo info = info("Ag==");
+        final var data = new PlayerDataSource(context, null);
+        final var player = videoPlayer(data);
         enable(false);
         assertNull(player.resolve(info));
         enable(true);

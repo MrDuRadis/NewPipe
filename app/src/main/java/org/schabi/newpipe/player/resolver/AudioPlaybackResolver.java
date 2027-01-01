@@ -54,7 +54,8 @@ public class AudioPlaybackResolver implements PlaybackResolver {
             return liveSource;
         }
 
-        final MediaSource web = SabrPlayback.resolve(context, info, audioTrack, null, null);
+        final MediaSource web = SabrPlayback.resolve(context, info, audioTrack, null, null)
+                .source;
         if (web != null) {
             return web;
         }

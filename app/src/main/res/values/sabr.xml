@@ -3,4 +3,14 @@
     <string name="web_sabr_key" translatable="false">experimental_web_sabr</string>
     <string name="web_sabr_title">Try YouTube WEB SABR</string>
     <string name="web_sabr_summary">Prefer WEB SABR for compatible videos and background audio. Reopen the video after changing this setting. Downloads use ordinary URLs.</string>
+    <string name="sabr_no_session">SABR · No usable WEB session</string>
+    <string name="sabr_no_audio">SABR · No compatible M4A audio</string>
+    <string name="sabr_language">SABR · Audio track unavailable</string>
+    <string name="sabr_no_video">SABR · No compatible AVC video</string>
+    <string name="sabr_video_filtered">SABR · Video filtered out</string>
+    <string name="sabr_resolution">SABR · Quality unavailable</string>
+    <string name="sabr_expired">SABR · WEB session expired</string>
+    <string name="sabr_invalid">SABR · Invalid WEB session</string>
+    <string name="sabr_not_vod">SABR · On-demand only</string>
+    <string name="sabr_reopen">SABR · Reopen the video</string>
 </resources>

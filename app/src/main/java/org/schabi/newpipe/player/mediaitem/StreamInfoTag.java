@@ -14,6 +14,7 @@ import java.util.Optional;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
 
 /**
  * This {@link MediaItemTag} object contains metadata for a resolved stream
@@ -46,7 +47,18 @@ public final class StreamInfoTag implements MediaItemTag {
                                    final int selectedVideoStreamIndex,
                                    @NonNull final List<AudioStream> audioStreams,
                                    final int selectedAudioStreamIndex) {
-        final Quality quality = Quality.of(sortedVideoStreams, selectedVideoStreamIndex);
+        return of(streamInfo, sortedVideoStreams, selectedVideoStreamIndex,
+                audioStreams, selectedAudioStreamIndex, 0);
+    }
+
+    public static StreamInfoTag of(@NonNull final StreamInfo streamInfo,
+                                   @NonNull final List<VideoStream> sortedVideoStreams,
+                                   final int selectedVideoStreamIndex,
+                                   @NonNull final List<AudioStream> audioStreams,
+                                   final int selectedAudioStreamIndex,
+                                   @StringRes final int sabrFallback) {
+        final Quality quality = Quality.of(sortedVideoStreams, selectedVideoStreamIndex,
+                sabrFallback);
         final AudioTrack audioTrack =
                 AudioTrack.of(audioStreams, selectedAudioStreamIndex);
         return new StreamInfoTag(streamInfo, quality, audioTrack, null);

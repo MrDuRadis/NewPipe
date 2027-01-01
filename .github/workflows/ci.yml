@@ -138,6 +138,7 @@ jobs:
               "playsBothTracksAndSeeksToTheSecondFragment",
               "renewsBothTracksOnceAtTheFragmentBoundary",
               "resolvesWebInBothPlayersAndPreservesQueueMetadata",
+              "showsTheActualFallbackWithoutChangingQualityIndices",
               "fallsBackBeforePlaybackWhenWebSessionIsIncomplete",
           }
           found = set()

@@ -74,11 +74,11 @@ public class VideoPlaybackResolver implements PlaybackResolver {
 
         final List<MediaSource> mediaSources = new ArrayList<>();
 
-        final MediaSource web = SabrPlayback.resolve(context, info, audioTrack,
-                qualityResolver, playbackQuality);
-        if (web != null) {
+        final SabrPlayback.Selection web = SabrPlayback.resolve(context, info,
+                audioTrack, qualityResolver, playbackQuality);
+        if (web.source != null) {
             streamSourceType = SourceType.VIDEO_WITH_SEPARATED_AUDIO;
-            mediaSources.add(web);
+            mediaSources.add(web.source);
             return withSubtitles(info, mediaSources);
         }
 
@@ -103,7 +103,8 @@ public class VideoPlaybackResolver implements PlaybackResolver {
         final int audioIndex =
                 ListHelper.getAudioFormatIndex(context, audioStreamsList, audioTrack);
         final MediaItemTag tag =
-                StreamInfoTag.of(info, videoStreamsList, videoIndex, audioStreamsList, audioIndex);
+                StreamInfoTag.of(info, videoStreamsList, videoIndex, audioStreamsList,
+                        audioIndex, web.reason);
         @Nullable final VideoStream video = tag.getMaybeQuality()
                 .map(MediaItemTag.Quality::getSelectedVideoStream)
                 .orElse(null);
