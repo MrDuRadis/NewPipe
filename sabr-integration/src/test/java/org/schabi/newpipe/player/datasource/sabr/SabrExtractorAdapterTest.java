@@ -16,6 +16,7 @@ import static org.schabi.newpipe.player.datasource.sabr.UmpTrackReaderTest.bytes
 import android.net.Uri;
 
 import com.google.android.exoplayer2.upstream.DataSpec;
+import com.google.protobuf.CodedInputStream;
 
 import org.junit.After;
 import org.junit.Before;
@@ -82,6 +83,9 @@ public final class SabrExtractorAdapterTest {
                                 StandardCharsets.UTF_8);
                         assertTrue(data.contains("\"signatureTimestamp\":21003"));
                         assertTrue(data.contains("watch?v=" + VIDEO));
+                        // These are synthetic inputs, deliberately distinct.
+                        assertTrue(data.contains("\"poToken\":\"fixture-player\""));
+                        assertTrue(!data.contains("-g=="));
                     }
                     body = player(web);
                 } else {
@@ -220,6 +224,90 @@ public final class SabrExtractorAdapterTest {
         assertEquals(2, bodies.size());
         final SabrTrack expected = new SabrTrack(VIDEO, 140, 7, "", true, 1, VERSION);
         assertArrayEquals(SabrWire.initialRequest(expected, bytes(255), bytes(250)), bodies.get(0));
+    }
+
+    private static byte[] messageField(final byte[] message, final int field)
+            throws IOException {
+        final CodedInputStream input = CodedInputStream.newInstance(message);
+        while (!input.isAtEnd()) {
+            final int tag = input.readTag();
+            if (tag == (field << 3 | 2)) {
+                return input.readByteArray();
+            }
+            SabrWire.skip(input, tag);
+        }
+        throw new AssertionError("Missing fixture field " + field);
+    }
+
+    @Test
+    public void preservesProviderProofAcrossWaitAndContinuationWithoutRetryingRequired()
+            throws Exception {
+        final YoutubeSabrStream stream = extract();
+        assertEquals("-g==", stream.getPoToken());
+        final byte[][] responses = {
+                bytes(57, 12, 8, 13, 16, 1, 26, 2, 77, 78, 32, 1, 40, 2,
+                        35, 5, 32, 1, 58, 1, 55),
+                new Buffer().write(bytes(58, 2, 8, 2)).write(payload(1))
+                        .write(bytes(35, 3, 58, 1, 77)).readByteArray(),
+                bytes(58, 4, 8, 3, 16, 10)
+        };
+        final List<byte[]> bodies = new ArrayList<>();
+        final SabrDataSource source = SabrExtractorAdapter.create(VIDEO, stream, audio(stream),
+                request -> {
+                    final int index = bodies.size();
+                    if (index >= responses.length) {
+                        throw new AssertionError("Unexpected POST after attestation requirement");
+                    }
+                    assertEquals(ENDPOINT + "&rn=" + index, request.url().toString());
+                    final Call call = mock(Call.class);
+                    try {
+                        final Buffer buffer = new Buffer();
+                        request.body().writeTo(buffer);
+                        bodies.add(buffer.readByteArray());
+                        when(call.execute()).thenReturn(new okhttp3.Response.Builder()
+                                .request(request).protocol(Protocol.HTTP_1_1).code(200)
+                                .message("fixture").body(ResponseBody.create(responses[index],
+                                        MediaType.get("application/vnd.yt-ump"))).build());
+                    } catch (final IOException error) {
+                        throw new AssertionError(error);
+                    }
+                    return call;
+                });
+        final Uri uri = mock(Uri.class);
+        when(uri.toString()).thenReturn(SabrDataSource.TRACK_URI);
+        final var log = new SabrLog(null, true);
+        source.attachLog(log);
+        try {
+            source.open(new DataSpec.Builder().setUri(uri).build());
+            final byte[] buffer = new byte[1];
+            assertEquals(1, source.read(buffer, 0, 1));
+            assertEquals(10, buffer[0]);
+            assertEquals(1, source.read(buffer, 0, 1));
+            assertEquals(11, buffer[0]);
+            final var failure = assertThrows(SabrDataSource.ProtectionFailure.class,
+                    () -> source.read(buffer, 0, 1));
+            assertTrue(failure.isAttestationRequired());
+            assertTrue(!failure.isOpeningOf(log));
+        } finally {
+            source.close();
+        }
+        assertEquals(3, bodies.size());
+        for (final byte[] body : bodies) {
+            // Validate the actual serialized POST, without rebuilding an expected request
+            // using the same encoder under test. The provider's streaming proof is unchanged.
+            assertArrayEquals(bytes(250), messageField(messageField(body, 19), 2));
+        }
+        final byte[] afterWait = messageField(bodies.get(1), 19);
+        final byte[] continuation = messageField(bodies.get(2), 19);
+        assertArrayEquals(bytes(55), messageField(afterWait, 3));
+        assertArrayEquals(bytes(77), messageField(continuation, 3));
+        assertArrayEquals(bytes(8, 13, 18, 2, 77, 78), messageField(afterWait, 5));
+        assertArrayEquals(bytes(8, 13, 18, 2, 77, 78), messageField(continuation, 5));
+        final String report = log.snapshot();
+        assertTrue(report.contains("outcome=CONTROL_WAIT"));
+        assertTrue(report.contains("outcome=COMPLETE_PENDING"));
+        assertTrue(report.contains("outcome=ATTESTATION_REQUIRED"));
+        assertTrue(!report.contains("fixture-player") && !report.contains("-g=="));
     }
 
     @Test
