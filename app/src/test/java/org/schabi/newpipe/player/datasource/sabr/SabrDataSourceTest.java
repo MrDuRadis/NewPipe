@@ -469,6 +469,122 @@ public final class SabrDataSourceTest {
     }
 
     @Test
+    public void explicitAttestationRequirementBlocksSiblingAndReopenedLoaders()
+            throws IOException {
+        final var audioScript = new Script(join(bytes(58, 2, 8, 2),
+                initial(2), segment(1, 0, 12)));
+        final var videoScript = new Script(bytes(58, 4, 8, 3, 16, 10));
+        final var state = new SabrAttestationState();
+        final var audioTemplate = source(audioScript);
+        final var videoTemplate = new SabrDataSource(ENDPOINT,
+                new SabrTrack("v", 43, 0, "", false, 1, "x"),
+                bytes(5), bytes(6), videoScript);
+        final var log = new SabrLog(null, false);
+        audioTemplate.attachLog(log);
+        videoTemplate.attachLog(log);
+        final var audio = audioTemplate.forPlayback(20, null, state);
+        final var video = videoTemplate.forPlayback(20, null, state);
+        audio.open(spec());
+        video.open(spec());
+        assertTrue(assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> drain(video)).isAttestationRequired());
+
+        // The audio response had already been admitted before the video's refusal.
+        final byte[] data = new byte[2];
+        assertEquals(1, audio.read(data, 0, 1));
+        assertEquals(1, audio.read(data, 1, 1));
+        assertArrayEquals(bytes(11, 12), data);
+        final var blocked = assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> drain(audio));
+        assertTrue(blocked.isAttestationRequired());
+        assertFalse(blocked.isOpeningOf(log));
+
+        // Closing or recreating a loader for the same source must not clear the requirement.
+        assertTrue(assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> audio.open(spec())).isAttestationRequired());
+        assertTrue(assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> videoTemplate.forPlayback(20, null, state).open(spec().subrange(10)))
+                .isAttestationRequired());
+        assertEquals(1, audioScript.requests.size());
+        assertEquals(1, videoScript.requests.size());
+        assertTrue(log.snapshot().contains("audio ATTESTATION_BLOCKED"));
+
+        // The gate is local to this source, not a global ban on other sessions.
+        final var independent = source(new Script(join(initial(1), segment(1, 0, 15))));
+        independent.open(spec());
+        assertArrayEquals(bytes(11, 15), drain(independent));
+        independent.close();
+    }
+
+    @Test
+    public void attestationRequirementBlocksRenewalAndRejectsLateReplacement()
+            throws IOException {
+        for (final boolean requiredBeforeRenewal : new boolean[]{true, false}) {
+            final AtomicLong clock = new AtomicLong(100000);
+            final var state = new SabrAttestationState();
+            final var before = new Script();
+            final var after = new Script();
+            final var original = versioned(before, 7, 100, clock);
+            final AtomicInteger attempts = new AtomicInteger();
+            final var renewal = new SabrRenewal(new SabrRenewal.Tracks(original, null), () -> {
+                attempts.incrementAndGet();
+                state.requireAttestation();
+                return new SabrRenewal.Tracks(versioned(after, 7, 110, clock), null);
+            });
+            if (requiredBeforeRenewal) {
+                state.requireAttestation();
+            }
+            final var loader = original.forPlayback(20, renewal, state);
+            final var failure = assertThrows(SabrDataSource.ProtectionFailure.class,
+                    () -> loader.open(spec()));
+            assertTrue(failure.isAttestationRequired());
+            assertEquals(requiredBeforeRenewal ? 0 : 1, attempts.get());
+            assertTrue(before.requests.isEmpty());
+            assertTrue(after.requests.isEmpty());
+            assertNull(loader.getUri());
+        }
+    }
+
+    @Test
+    public void alreadyAdmittedStartupFailureCannotOfferFallbackAfterSiblingRequirement()
+            throws IOException {
+        final var state = new SabrAttestationState();
+        final Call call = mock(Call.class);
+        final var source = source(request -> {
+            try {
+                when(call.execute()).thenAnswer(invocation -> {
+                    state.requireAttestation();
+                    return response(request, 403, UMP);
+                });
+            } catch (final IOException error) {
+                throw new AssertionError(error);
+            }
+            return call;
+        });
+        final var log = new SabrLog(null, true);
+        source.attachLog(log);
+        final var loader = source.forPlayback(20, null, state);
+        final var failure = assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> loader.open(spec()));
+        assertTrue(failure.isAttestationRequired());
+        assertFalse(failure.isOpeningOf(log));
+        verify(call).execute();
+
+        final var secondState = new SabrAttestationState();
+        final var script = new Script(bytes(35, 0));
+        final var template = source(script);
+        template.attachLog(log);
+        final var second = template.forPlayback(20, null, secondState);
+        second.open(spec());
+        secondState.requireAttestation();
+        final var incomplete = assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> drain(second));
+        assertTrue(incomplete.isAttestationRequired());
+        assertFalse(incomplete.isOpeningOf(log));
+        assertEquals(1, script.requests.size());
+    }
+
+    @Test
     public void pendingResponseWithoutMediaOrServerWaitDoesNotReplay() throws IOException {
         final var script = new Script(bytes(47, 0, 58, 2, 8, 2));
         final var log = new SabrLog(null, true);
