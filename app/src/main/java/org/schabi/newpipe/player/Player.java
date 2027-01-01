@@ -97,6 +97,7 @@ import org.schabi.newpipe.extractor.stream.StreamType;
 import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.fragments.detail.VideoDetailFragment;
 import org.schabi.newpipe.local.history.HistoryRecordManager;
+import org.schabi.newpipe.player.datasource.sabr.SabrBatch;
 import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
 import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.event.PlayerEventListener;
@@ -200,6 +201,8 @@ public final class Player implements PlaybackListener, Listener {
 
     @Nullable
     private MediaSourceManager playQueueManager;
+    @Nullable private SabrBatch.Options appliedExperiment;
+    @Nullable private SabrLog experimentSource;
     private final SabrPlayback.Recovery sabrRecovery = new SabrPlayback.Recovery();
 
     @Nullable
@@ -680,6 +683,9 @@ public final class Player implements PlaybackListener, Listener {
         if (DEBUG) {
             Log.d(TAG, "destroyPlayer() called");
         }
+        SabrLog.activate(null);
+        appliedExperiment = null;
+        experimentSource = null;
         UIs.call(PlayerUi::destroyPlayer);
 
         if (!exoPlayerIsNull()) {
@@ -1038,11 +1044,39 @@ public final class Player implements PlaybackListener, Listener {
         }
 
         final SabrLog log = StreamInfoTag.logOf(currentMetadata);
-        if (log != null && log.sampleDue()) {
-            recordProgress(log);
+        syncExperiment(log);
+        if (log != null) {
+            if (log.sampleDue()) {
+                recordProgress(log);
+            }
+            if (simpleExoPlayer.isPlaying() && log.pauseDue(simpleExoPlayer.getCurrentPosition())) {
+                recordProgress(log);
+                pause();
+            }
         }
         onUpdateProgress(Math.max((int) simpleExoPlayer.getCurrentPosition(), 0),
                 (int) simpleExoPlayer.getDuration(), simpleExoPlayer.getBufferedPercentage());
+    }
+
+    // Temporary overrides never write the user's normal playback preferences.
+    private void syncExperiment(@Nullable final SabrLog log) {
+        final SabrBatch.Options next = log == null || log.fallback() != 0 ? null : log.plan();
+        if (next == appliedExperiment && (next == null || experimentSource == log)) {
+            return;
+        }
+        final boolean restore = appliedExperiment != null
+                && appliedExperiment.speed != SabrBatch.Speed.PLAYER;
+        appliedExperiment = next;
+        experimentSource = next == null ? null : log;
+        if (next != null && next.speed != SabrBatch.Speed.PLAYER) {
+            simpleExoPlayer.setPlaybackParameters(
+                    new PlaybackParameters(next.speed.value, getPlaybackPitch()));
+        } else if (restore) {
+            simpleExoPlayer.setPlaybackParameters(retrievePlaybackParametersFromPrefs(this));
+        }
+        if (log != null && next != null) {
+            recordProgress(log);
+        }
     }
 
     private void recordProgress(final SabrLog log) {
@@ -1185,6 +1219,8 @@ public final class Player implements PlaybackListener, Listener {
 
         currentItem = null;
         currentMetadata = null;
+        SabrLog.activate(null);
+        syncExperiment(null);
         simpleExoPlayer.stop();
         isPrepared = false;
 
@@ -1444,6 +1480,7 @@ public final class Player implements PlaybackListener, Listener {
                             .flatMap(MediaItemTag::getMaybeAudioTrack).orElse(null);
             currentMetadata = tag;
             SabrLog.activate(StreamInfoTag.logOf(tag));
+            syncExperiment(StreamInfoTag.logOf(tag));
             recordPlayback(SabrLog.Event.ATTACHED, player.getPlaybackState());
 
             if (!currentMetadata.getErrors().isEmpty()) {
@@ -1490,6 +1527,10 @@ public final class Player implements PlaybackListener, Listener {
         if (DEBUG) {
             Log.d(TAG, "ExoPlayer - playbackParameters(), speed = [" + playbackParameters.speed
                     + "], pitch = [" + playbackParameters.pitch + "]");
+        }
+        final SabrLog log = StreamInfoTag.logOf(currentMetadata);
+        if (log != null && !exoPlayerIsNull()) {
+            log.speed(playbackParameters.speed, simpleExoPlayer.getCurrentPosition());
         }
         UIs.call(playerUi -> playerUi.onPlaybackParametersChanged(playbackParameters));
     }

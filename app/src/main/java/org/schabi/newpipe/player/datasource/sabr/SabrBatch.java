@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.schabi.newpipe.player.datasource.sabr;
+
+import androidx.annotation.Nullable;
+
+import java.util.ArrayDeque;
+
+/** Process-local experiments. Only activated items enter a batch, never queue preloads. */
+public final class SabrBatch {
+    public static final int LIMIT = 20;
+    private static final ArrayDeque<Trial> HISTORY = new ArrayDeque<>();
+    private static int evicted;
+    @Nullable private static SabrLog attached;
+    @Nullable private static SabrLog recording;
+    @Nullable private static Options options;
+
+    private SabrBatch() { }
+
+    public enum Speed {
+        PLAYER(0f), SLOW(0.75f), NORMAL(1f), FAST(1.25f);
+
+        public final float value;
+
+        Speed(final float value) {
+            this.value = value;
+        }
+    }
+
+    public static final class Options {
+        public final Speed speed;
+        public final boolean dense;
+        public final boolean pause30;
+        public final boolean pause90;
+
+        public Options(final Speed speed, final boolean dense, final boolean pause30,
+                       final boolean pause90) {
+            this.speed = speed;
+            this.dense = dense;
+            this.pause30 = pause30;
+            this.pause90 = pause90;
+        }
+
+        @Override
+        public String toString() {
+            return "speedPreset=" + speed + " intervalMs=" + (dense ? 1000 : 5000)
+                    + " pause30=" + pause30 + " pause90=" + pause90;
+        }
+    }
+
+    // Freeze plain text on transition. No references to players, contexts or media.
+    private static final class Trial {
+        private final String full;
+        private final String summary;
+
+        Trial(final SabrLog log) {
+            full = log.snapshot();
+            summary = log.summary();
+        }
+    }
+
+    @Nullable
+    public static synchronized Options options() {
+        return options;
+    }
+
+    public static synchronized int size() {
+        return HISTORY.size() + (recording == null ? 0 : 1);
+    }
+
+    public static synchronized int omitted() {
+        return evicted;
+    }
+
+    static synchronized void activate(@Nullable final SabrLog log) {
+        if (attached != log) {
+            finish();
+            attached = log;
+            start();
+        }
+    }
+
+    public static synchronized void configure(@Nullable final Options next) {
+        if (next == null || (recording != null && recording.finished())) {
+            finish();
+        }
+        options = next;
+        start();
+    }
+
+    private static void start() {
+        if (options == null || attached == null || !attached.enabled() || attached.finished()) {
+            return;
+        }
+        if (HISTORY.size() == LIMIT) {
+            HISTORY.removeFirst();
+            evicted++;
+        }
+        recording = attached;
+        recording.configure(options);
+    }
+
+    private static void finish() {
+        if (recording != null) {
+            HISTORY.addLast(new Trial(recording));
+            recording.configure(null);
+            recording = null;
+        }
+    }
+
+    public static synchronized void clear() {
+        if (recording != null) {
+            recording.configure(null);
+        }
+        recording = null;
+        options = null;
+        HISTORY.clear();
+        evicted = 0;
+    }
+
+    static synchronized void reset() {
+        clear();
+        attached = null;
+    }
+
+    public static synchronized String export(final boolean detailed) {
+        if (size() == 0) {
+            return "";
+        }
+        final StringBuilder out = new StringBuilder("trials=").append(size())
+                .append(" evicted=").append(evicted).append(" detail=").append(detailed);
+        int sequence = evicted;
+        for (final Trial trial : HISTORY) {
+            sequence++;
+            out.append("\n\n--- trial=").append(sequence).append(" closed ---\n")
+                    .append(detailed ? trial.full : trial.summary);
+        }
+        if (recording != null) {
+            out.append("\n\n--- trial=").append(sequence + 1).append(" current ---\n")
+                    .append(detailed ? recording.snapshot() : recording.summary());
+        }
+        return out.toString();
+    }
+}

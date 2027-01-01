@@ -43,10 +43,38 @@
     <string name="sabr_reopen">SABR · Reopen the video</string>
     <string name="sabr_copy_log_key" translatable="false">sabr_copy_log</string>
     <string name="sabr_copy_log">Copy SABR log</string>
-    <string name="sabr_log_summary">Keeps up to 96 events in memory, including startup, request timings and playback errors. Copies the last active log without video IDs, links or tokens. Turn SABR off to clear.</string>
     <string name="sabr_log_empty">Enable WEB SABR and reopen a video first.</string>
     <string name="sabr_web_no_player_context">SABR · WEB player version missing</string>
     <string name="sabr_media_denied">SABR · HTTP 403 · Direct playback</string>
     <string name="sabr_media_incomplete">SABR · Incomplete media · Direct playback</string>
     <string name="sabr_attestation_required">YouTube requires stream attestation. This SABR session cannot continue. You can open the video in YouTube or in your browser.</string>
+    <string name="sabr_lab_key" translatable="false">sabr_lab</string>
+    <string name="sabr_save_key" translatable="false">sabr_save_batch</string>
+    <string name="sabr_lab">SABR lab</string>
+    <string name="sabr_lab_summary">Group up to 20 playback trials. Choose speed, pauses and sampling. Copy a comparison here.</string>
+    <string name="sabr_count">%1$d of %2$d trials • %3$d older trials omitted</string>
+    <string name="sabr_collect">Record the active and following sources</string>
+    <string name="sabr_speed">Temporary speed during tests</string>
+    <string name="sabr_pause30">Pause once at 30 s</string>
+    <string name="sabr_pause90">Pause once at 90 s</string>
+    <string name="sabr_dense">Sample every second instead of every 5 s</string>
+    <string name="sabr_lab_help">Apply before opening a video for a full trial. Resume pauses manually. Each new source counts as a trial. The last 20 are held in memory. Save the batch in Video and audio before closing the app or disabling SABR.</string>
+    <string name="sabr_apply">Apply</string>
+    <string name="sabr_mark">Mark this moment</string>
+    <string name="sabr_marked">Marker added</string>
+    <string name="sabr_copy_batch">Copy comparison</string>
+    <string name="sabr_clear_batch">Clear batch</string>
+    <string name="sabr_clear_confirm">Stop recording and clear all trials from memory?</string>
+    <string name="sabr_save">Save SABR batch (.txt)</string>
+    <string name="sabr_save_summary">Export the detailed trials to a file of your choice. No automatic uploads.</string>
+    <string name="sabr_saved">SABR batch saved</string>
+    <string name="sabr_save_error">Could not save the SABR batch. Check the destination.</string>
+    <string name="sabr_batch_empty">Start recording in SABR lab and open a video.</string>
+    <string name="sabr_log_summary">Copy the most recent log without video IDs, links or tokens. Turning SABR off clears the log and the batch.</string>
+    <string-array name="sabr_speeds">
+        <item>Player speed</item>
+        <item>0.75×</item>
+        <item>1×</item>
+        <item>1.25×</item>
+    </string-array>
 </resources>

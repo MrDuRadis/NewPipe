@@ -10,6 +10,7 @@ import static org.junit.Assert.assertTrue;
 import static org.schabi.newpipe.extractor.ServiceList.YouTube;
 
 import android.content.Context;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.PopupMenu;
 
@@ -46,6 +47,7 @@ import org.schabi.newpipe.extractor.stream.impl.base.BaseVideoStreamImpl;
 import org.schabi.newpipe.extractor.stream.interfaces.base.BaseVideoStream;
 import org.schabi.newpipe.extractor.stream.mediaformat.AudioMediaFormat;
 import org.schabi.newpipe.extractor.stream.mediaformat.VideoMediaFormat;
+import org.schabi.newpipe.player.datasource.sabr.SabrBatch;
 import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
 import org.schabi.newpipe.player.helper.PlayerDataSource;
@@ -219,6 +221,46 @@ public final class SabrResolverTest {
         }
         enable(false);
         assertEquals(0, SabrPlayback.resolve(context, missing, null, null, null).reason);
+    }
+
+    @Test
+    public void exportsOnlyActivatedTrialsAndInflatesTheLab() {
+        SabrLog.reset();
+        try {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                final var themed = new android.view.ContextThemeWrapper(context,
+                        android.R.style.Theme_Material_Light);
+                final var view = LayoutInflater.from(themed).inflate(R.layout.sabr_lab, null);
+                final android.widget.Spinner speed = view.findViewById(R.id.sabr_speed);
+                assertEquals(SabrBatch.Speed.values().length, speed.getCount());
+                assertNotNull(view.findViewById(R.id.sabr_collect));
+            });
+            SabrBatch.configure(new SabrBatch.Options(SabrBatch.Speed.NORMAL, true, true, false));
+            final var data = new PlayerDataSource(context, null);
+            final var info = info("Ag==");
+            final var log = StreamInfoTag.logOf(tag(videoPlayer(data).resolve(info), info));
+            assertEquals("", SabrPlayback.batchReport(context, true));
+            SabrLog.activate(log);
+            log.mark(12345);
+            final var preload = unavailable(WebSabrSession.Status.NO_CONFIG);
+            final var other = SabrPlayback.resolve(context, preload, null, null, null);
+            assertFalse(SabrPlayback.batchReport(context, true).contains("extraction=NO_CONFIG"));
+            SabrLog.activate(other.log);
+            final String batch = SabrPlayback.batchReport(context, true);
+            assertTrue(batch.contains("NewPipe SABR batch v1 build="));
+            assertTrue(batch.contains("trials=2"));
+            assertTrue(batch.contains("lab MARK"));
+            assertTrue(batch.contains("extraction=NO_CONFIG"));
+            assertFalse(batch.contains("Ag=="));
+            assertFalse(batch.contains("AQ=="));
+            assertFalse(batch.contains("abcdefghijk"));
+            assertFalse(batch.contains("https://"));
+            assertFalse(SabrPlayback.batchReport(context, false).contains("lab MARK"));
+            enable(false);
+            assertEquals("", SabrPlayback.batchReport(context, true));
+        } finally {
+            SabrLog.reset();
+        }
     }
 
     @Test

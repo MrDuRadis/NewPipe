@@ -18,6 +18,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamType;
 import org.schabi.newpipe.extractor.stream.interfaces.base.BaseAudioStream;
 import org.schabi.newpipe.extractor.stream.interfaces.base.BaseVideoStream;
+import org.schabi.newpipe.player.datasource.sabr.SabrBatch;
 import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
 import org.schabi.newpipe.player.datasource.sabr.SabrExtractorAdapter;
 import org.schabi.newpipe.player.datasource.sabr.SabrLog;
@@ -41,13 +42,25 @@ public final class SabrPlayback {
                 .getBoolean(context.getString(R.string.web_sabr_key), false);
     }
 
-    static String report(final Context context, final SabrLog log) {
+    private static String build(final Context context) {
         final String pkg = context.getPackageName();
         final String suffix = pkg.substring(pkg.lastIndexOf('.') + 1);
-        final String build = suffix.matches("b[0-9]+a[0-9]+") ? suffix : "local";
+        return suffix.matches("b[0-9]+a[0-9]+") ? suffix : "local";
+    }
+
+    public static String batchReport(final Context context, final boolean detailed) {
+        if (!isEnabled(context)) {
+            return "";
+        }
+        final String body = SabrBatch.export(detailed);
+        return body.isEmpty() ? "" : "NewPipe SABR batch v1 build=" + build(context)
+                + " api=" + Build.VERSION.SDK_INT + "\n" + body;
+    }
+
+    static String report(final Context context, final SabrLog log) {
         final String reason = log.fallback() == 0 ? "none"
                 : context.getResources().getResourceEntryName(log.fallback());
-        return "NewPipe SABR log v4 build=" + build + " api=" + Build.VERSION.SDK_INT
+        return "NewPipe SABR log v4 build=" + build(context) + " api=" + Build.VERSION.SDK_INT
                 + " fallback=" + reason + "\n" + log.snapshot();
     }
 

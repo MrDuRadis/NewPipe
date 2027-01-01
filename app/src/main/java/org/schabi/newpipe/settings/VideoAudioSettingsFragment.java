@@ -1,12 +1,18 @@
 package org.schabi.newpipe.settings;
 
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Resources;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.text.format.DateUtils;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 
@@ -16,19 +22,68 @@ import org.schabi.newpipe.R;
 import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.resolver.SabrPlayback;
+import org.schabi.newpipe.player.ui.SabrLab;
 import org.schabi.newpipe.util.InfoCache;
 import org.schabi.newpipe.util.ListHelper;
 import org.schabi.newpipe.util.PermissionHelper;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedList;
 import java.util.List;
 
 public class VideoAudioSettingsFragment extends BasePreferenceFragment {
     private SharedPreferences.OnSharedPreferenceChangeListener listener;
+    private final ActivityResultLauncher<String> saveBatch = registerForActivityResult(
+            new ActivityResultContracts.CreateDocument("text/plain"), this::writeBatch);
+
+    private void writeBatch(final Uri destination) {
+        if (destination == null || !isAdded()) {
+            return;
+        }
+        final Context app = requireContext().getApplicationContext();
+        new Thread(() -> {
+            boolean saved = false;
+            try {
+                final String text = SabrPlayback.batchReport(app, true);
+                if (!text.isEmpty()) {
+                    final var resolver = app.getContentResolver();
+                    try (var stream = resolver.openOutputStream(destination, "wt")) {
+                        if (stream == null) {
+                            throw new IOException();
+                        }
+                        stream.write(text.getBytes(StandardCharsets.UTF_8));
+                    }
+                    saved = true;
+                }
+            } catch (final IOException | RuntimeException ignored) {
+                // A failed document provider must not clear the batch or expose the URI.
+                saved = false;
+            }
+            final int message = saved ? R.string.sabr_saved : R.string.sabr_save_error;
+            new Handler(Looper.getMainLooper()).post(() ->
+                    Toast.makeText(app, message, Toast.LENGTH_LONG).show());
+        }, "SABR batch export").start();
+    }
 
     @Override
     public void onCreatePreferences(final Bundle savedInstanceState, final String rootKey) {
         addPreferencesFromResourceRegistry();
+        final Preference lab = requirePreference(R.string.sabr_lab_key);
+        lab.setOnPreferenceClickListener(preference -> {
+            SabrLab.show(requireActivity(), null);
+            return true;
+        });
+        final Preference export = requirePreference(R.string.sabr_save_key);
+        export.setOnPreferenceClickListener(preference -> {
+            if (SabrPlayback.batchReport(requireContext(), false).isEmpty()) {
+                Toast.makeText(requireContext(), R.string.sabr_batch_empty,
+                        Toast.LENGTH_SHORT).show();
+            } else {
+                saveBatch.launch("NewPipe-SABR.txt");
+            }
+            return true;
+        });
         final Preference copyLog = requirePreference(R.string.sabr_copy_log_key);
         copyLog.setOnPreferenceClickListener(preference -> {
             SabrPlayback.copyLog(requireContext(), SabrLog.latest());

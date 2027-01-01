@@ -13,6 +13,22 @@
 
     <Preference
         android:dependency="@string/web_sabr_key"
+        android:key="@string/sabr_lab_key"
+        android:persistent="false"
+        android:summary="@string/sabr_lab_summary"
+        android:title="@string/sabr_lab"
+        app:iconSpaceReserved="false" />
+
+    <Preference
+        android:dependency="@string/web_sabr_key"
+        android:key="@string/sabr_save_key"
+        android:persistent="false"
+        android:summary="@string/sabr_save_summary"
+        android:title="@string/sabr_save"
+        app:iconSpaceReserved="false" />
+
+    <Preference
+        android:dependency="@string/web_sabr_key"
         android:key="@string/sabr_copy_log_key"
         android:persistent="false"
         android:summary="@string/sabr_log_summary"

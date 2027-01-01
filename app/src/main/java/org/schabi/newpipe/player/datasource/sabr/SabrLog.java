@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 public final class SabrLog {
     private static final int START_LIMIT = 40;
     private static final int TAIL_LIMIT = 76;
+    private static final int BATCH_TAIL_LIMIT = 256;
     private static volatile long generation;
     @Nullable private static volatile SabrLog current;
 
@@ -36,7 +37,12 @@ public final class SabrLog {
     private final ArrayDeque<String> startup = new ArrayDeque<>();
     // Retain a fixed-size summary even when the middle of the event log is evicted.
     private static final class TrackStats {
+        private int itag;
         private int calls;
+        private long firstPolicyMs = -1;
+        private long lastRequestMs = -1;
+        private long lastAheadMs = -1;
+        private int lastHttp = -1;
         private int waits;
         private int httpErrors;
         private int callFailures;
@@ -53,7 +59,11 @@ public final class SabrLog {
                         .append(" waits=").append(waits).append(" deliveredBytes=").append(bytes)
                         .append(" lastMediaEndMs=").append(lastMediaEndMs)
                         .append(" lastMediaCall=").append(lastMediaCall)
-                        .append(" lastUmp=").append(lastOutcome == null ? "NONE" : lastOutcome);
+                        .append(" lastUmp=").append(lastOutcome == null ? "NONE" : lastOutcome)
+                        .append(" itag=").append(itag).append(" lastHttp=").append(lastHttp)
+                        .append(" policyAtMs=").append(firstPolicyMs)
+                        .append(" requestMs=").append(lastRequestMs)
+                        .append(" aheadMs=").append(lastAheadMs);
             }
         }
     }
@@ -77,6 +87,27 @@ public final class SabrLog {
     private int fallback;
     private boolean started;
     private int removed;
+    @Nullable private SabrBatch.Options plan;
+    private boolean expanded;
+    private boolean passed30;
+    private boolean passed90;
+    private long lastPosition = -1;
+    private long lastBuffer = -1;
+    private int lastAudio = -1;
+    private int lastVideo = -1;
+    private int seeks;
+    private int pauses;
+    private long pauseStart = -1;
+    private long pausedMs;
+    private boolean ended;
+    private long firstSpeedChangeMs = -1;
+    private int changes;
+    private float lastSpeed = -1;
+    private String lastMarker;
+    private String lastPause;
+    private String terminalProof;
+    private long firstPosition = -1;
+    private long lastPlayingPosition = -1;
 
     public SabrLog(@Nullable final WebSabrSession.Status status, final boolean audioOnly) {
         this.audioOnly = audioOnly;
@@ -86,10 +117,14 @@ public final class SabrLog {
     public static synchronized void reset() {
         generation++;
         current = null;
+        SabrBatch.reset();
     }
 
     public static synchronized void activate(@Nullable final SabrLog log) {
-        if (log != null && log.epoch == generation) {
+        if (log == null) {
+            SabrBatch.activate(null);
+        } else if (log.epoch == generation) {
+            SabrBatch.activate(log);
             current = log;
         }
     }
@@ -128,6 +163,15 @@ public final class SabrLog {
     }
 
     public synchronized void player(final Event event, final long positionMs, final int code) {
+        if (event == Event.PAUSE_REQUESTED && pauseStart < 0) {
+            pauses++;
+            pauseStart = elapsed();
+        } else if (event == Event.PLAY_REQUESTED && pauseStart >= 0) {
+            pausedMs += elapsed() - pauseStart;
+            pauseStart = -1;
+        } else if (event == Event.ENDED) {
+            ended = true;
+        }
         if (event == Event.READY || event == Event.FIRST_FRAME) {
             started = true;
         }
@@ -143,21 +187,84 @@ public final class SabrLog {
         add("player " + event + " posMs=" + positionMs + " code=" + code);
     }
 
+    synchronized boolean finished() {
+        return ended || (firstError != null && fallback == 0);
+    }
+
+    synchronized void configure(@Nullable final SabrBatch.Options value) {
+        plan = value;
+        if (value != null) {
+            expanded = true;
+            changes++;
+            add("lab OPTIONS " + value + " posMs=" + lastPosition);
+        }
+    }
+
+    @Nullable
+    public synchronized SabrBatch.Options plan() {
+        return enabled() ? plan : null;
+    }
+
+    public synchronized void mark(final long position) {
+        lastMarker = "atMs=" + elapsed() + " posMs=" + position;
+        add("lab MARK " + lastMarker);
+    }
+
+    public synchronized void speed(final float value, final long position) {
+        if (lastSpeed != value) {
+            if (firstPlayingMs >= 0 && firstSpeedChangeMs < 0) {
+                firstSpeedChangeMs = position;
+            }
+            lastSpeed = value;
+            add("player SPEED speed=" + value + " posMs=" + position);
+        }
+    }
+
+    // Never pause twice at the same threshold or on a seek far beyond the checkpoint.
+    public synchronized boolean pauseDue(final long position) {
+        if (!enabled() || audioOnly || fallback != 0 || plan == null) {
+            return false;
+        }
+        final boolean at30 = !passed30 && position >= 30000 && position < 33000 && plan.pause30;
+        final boolean at90 = !passed90 && position >= 90000 && position < 93000 && plan.pause90;
+        passed30 |= position >= 30000;
+        passed90 |= position >= 90000;
+        if (at30 || at90) {
+            lastPause = "atMs=" + elapsed() + " posMs=" + position;
+            add("lab PAUSE " + lastPause);
+            return true;
+        }
+        return false;
+    }
+
     // Called by the existing UI progress loop. No additional timer or network activity.
     public synchronized boolean sampleDue() {
-        return enabled() && (lastSampleMs < 0 || elapsed() - lastSampleMs >= 5000);
+        final int interval = plan != null && plan.dense ? 1000 : 5000;
+        return enabled() && (lastSampleMs < 0 || elapsed() - lastSampleMs >= interval);
     }
 
     public synchronized void progress(final long position, final long bufferedMs,
                                       final boolean playing, final boolean loading,
                                       final float speed, final int audioOut, final int videoOut) {
         lastSampleMs = elapsed();
+        if (firstPosition < 0) {
+            firstPosition = position;
+        }
+        lastPosition = position;
+        lastBuffer = bufferedMs;
+        lastSpeed = speed;
+        if (playing) {
+            lastPlayingPosition = position;
+            lastAudio = audioOut;
+            lastVideo = videoOut;
+        }
         add("player PROGRESS posMs=" + position + " bufferedMs=" + bufferedMs
                 + " playing=" + playing + " loading=" + loading + " speed=" + speed
                 + " audioOut=" + audioOut + " videoOut=" + videoOut);
     }
 
     public void seek(final long fromMs, final long toMs) {
+        seeks++;
         add("player SEEK fromMs=" + fromMs + " toMs=" + toMs);
     }
 
@@ -198,7 +305,11 @@ public final class SabrLog {
                               @Nullable final PoTokenDiagnostics diagnostics,
                               @Nullable final SabrTrackBuffers.Snapshot peer) {
         requests++;
-        stats(audio).calls++;
+        final TrackStats summary = stats(audio);
+        summary.calls++;
+        summary.itag = itag;
+        summary.lastRequestMs = playerTimeMs;
+        summary.lastAheadMs = positionMs - playerTimeMs;
         add(label(audio) + "REQUEST " + number + " itag=" + itag
                 + " endMs=" + positionMs + " lastSegment=" + segment
                 + " playerTimeMs=" + playerTimeMs + " targetMs=" + targetMs
@@ -212,6 +323,7 @@ public final class SabrLog {
     synchronized void response(final boolean audio, final long number, final int code,
                                final long waitMs, final BodyType type, final long length,
                                final boolean http2, final SabrCallTrace trace, final int call) {
+        stats(audio).lastHttp = code;
         if (code != 200) {
             stats(audio).httpErrors++;
         }
@@ -242,6 +354,12 @@ public final class SabrLog {
         final TrackStats summary = stats(audio);
         summary.bytes += delivered;
         summary.lastOutcome = reader.outcome();
+        if (summary.firstPolicyMs < 0 && reader.outcome() == UmpTrackReader.Outcome.POLICY_WAIT) {
+            summary.firstPolicyMs = summary.lastRequestMs;
+        }
+        if (reader.outcome() == UmpTrackReader.Outcome.ATTESTATION_REQUIRED) {
+            terminalProof = proof(diagnostics);
+        }
         if (reader.outcome() == UmpTrackReader.Outcome.POLICY_WAIT
                 || reader.outcome() == UmpTrackReader.Outcome.CONTROL_WAIT
                 || reader.outcome() == UmpTrackReader.Outcome.PROTECTION_PENDING_WAIT) {
@@ -288,7 +406,7 @@ public final class SabrLog {
             startup.addLast(line);
             return;
         }
-        if (events.size() == TAIL_LIMIT) {
+        if (events.size() == (expanded ? BATCH_TAIL_LIMIT : TAIL_LIMIT)) {
             events.removeFirst();
             removed++;
         }
@@ -300,6 +418,14 @@ public final class SabrLog {
     }
 
     public synchronized String snapshot() {
+        return render(true);
+    }
+
+    synchronized String summary() {
+        return render(false);
+    }
+
+    private String render(final boolean detailed) {
         if (!enabled()) {
             return "";
         }
@@ -319,6 +445,29 @@ public final class SabrLog {
         }
         if (firstError != null) {
             result.append("\nfirstPlayerError ").append(firstError);
+        }
+        if (plan != null) {
+            result.append("\nlab ").append(plan).append(" settingsApplied=").append(changes)
+                    .append(" firstPosMs=").append(firstPosition)
+                    .append(" speed=").append(lastSpeed).append(" seeks=").append(seeks)
+                    .append(" pauses=").append(pauses).append(" pausedMs=").append(pausedMs)
+                    .append(" speedChangePosMs=").append(firstSpeedChangeMs)
+                    .append(" ended=").append(ended).append(" lastPosMs=").append(lastPosition)
+                    .append(" bufferMs=").append(lastBuffer)
+                    .append(" lastPlayingPosMs=").append(lastPlayingPosition)
+                    .append(" audioOut=").append(lastAudio).append(" videoOut=").append(lastVideo);
+            if (lastPause != null) {
+                result.append("\nlastLabPause ").append(lastPause);
+            }
+            if (lastMarker != null) {
+                result.append("\nlastMarker ").append(lastMarker);
+            }
+            if (terminalProof != null) {
+                result.append("\nrequirement").append(terminalProof);
+            }
+        }
+        if (!detailed) {
+            return result.toString();
         }
         for (final String entry : startup) {
             result.append('\n').append(entry);

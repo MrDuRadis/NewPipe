@@ -1161,6 +1161,14 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
                 player.getCurrentMetadata(), SabrPlayback.isEnabled(context));
         final var log = StreamInfoTag.logOf(player.getCurrentMetadata());
         if (log != null && SabrPlayback.isEnabled(context)) {
+            if (this instanceof MainPlayerUi main) {
+                qualityPopupMenu.getMenu().add(Menu.NONE, Menu.NONE, Menu.NONE, R.string.sabr_lab)
+                        .setOnMenuItemClickListener(item -> {
+                            main.getParentActivity().ifPresent(activity ->
+                                    SabrLab.show(activity, player));
+                            return true;
+                        });
+            }
             qualityPopupMenu.getMenu().add(Menu.NONE, Menu.NONE, Menu.NONE, R.string.sabr_copy_log)
                     .setOnMenuItemClickListener(item -> {
                         if (!player.exoPlayerIsNull()

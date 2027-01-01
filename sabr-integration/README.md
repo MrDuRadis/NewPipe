@@ -52,6 +52,35 @@ same public video with the unchanged app on the same connection beyond the repor
 cutoff. Check seeking and background playback. Record only version, time to stall,
 selected format and outcome. Keep signed URLs, visitor data and tokens out of logs.
 
+## Comparing several device trials
+
+Enable WEB SABR in **Settings → Video and audio**. Open **SABR lab** there
+before the first trial, or from the quality menu in the main video player.
+Enable recording, choose a speed and press **Apply**. The lab can also pause
+once near 30 s or 90 s of media. Resume manually. The check runs on the UI
+progress loop, so pauses and one-second samples can be late. A seek past a
+checkpoint by three seconds or more skips it. The lab leaves normal speed
+preferences alone and does not change transport, retries or authorization.
+
+Use one authorized VOD from the beginning with the same quality for each
+trial. Use 1x, 0.75x and 1.25x without a pause first. Then try 1x with the
+30 s pause, wait 15 s and resume. Stop after the first error or 90 s of
+media. Close the source before applying the next plan. Avoid resuming
+from history. A new source starts another trial, including quality changes.
+An in-place option change or marker stays in the same trial. Starting
+collection mid-playback includes the source's earlier in-memory diagnostics.
+Queue preloads do not enter the batch until explicitly activated.
+
+**Copy comparison** includes per-track summaries, selected formats, wait
+and requirement positions, speed, pauses, output counters and errors.
+**Save SABR batch (.txt)** in settings exports the detailed reports via the
+system document picker. The 20 most recent trials are in process memory only.
+Save before app termination or disabling WEB SABR. Disabling collection
+stops recording but keeps the batch. Clearing it also turns collection off.
+Each recorded log keeps its first 40 and latest 256 events. Check dropped
+and evicted counts. The batch contains no media URLs, video IDs, proof
+values or cookies. No network upload is performed by the lab.
+
 ## Sharing a playback log
 
 With WEB SABR enabled, reopen the video and reproduce the problem. Tap the

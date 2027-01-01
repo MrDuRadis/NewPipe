@@ -41,9 +41,35 @@
     <string name="sabr_not_vod">SABR · Vidéo à la demande uniquement</string>
     <string name="sabr_reopen">SABR · Rouvrir la vidéo</string>
     <string name="sabr_copy_log">Copier le journal SABR</string>
-    <string name="sabr_log_summary">Conserve en mémoire jusqu’à 96 événements, dont le démarrage, la durée des requêtes et les erreurs de lecture. Copie le dernier journal actif sans identifiant vidéo, lien ni jeton. Désactivez SABR pour effacer le journal.</string>
     <string name="sabr_log_empty">Activez WEB SABR et rouvrez une vidéo.</string>
     <string name="sabr_web_no_player_context">SABR · Version du lecteur WEB absente</string>
     <string name="sabr_media_denied">SABR · HTTP 403 · Lecture directe</string>
     <string name="sabr_attestation_required">YouTube exige une attestation du flux. Cette session SABR ne peut pas continuer. Vous pouvez ouvrir la vidéo dans YouTube ou dans votre navigateur.</string>
+    <string name="sabr_lab">Labo SABR</string>
+    <string name="sabr_lab_summary">Regroupez 20 essais. Réglez la vitesse, les pauses et la fréquence des relevés. Copiez le comparatif ici.</string>
+    <string name="sabr_count">%1$d essais sur %2$d • %3$d anciens essais écartés</string>
+    <string name="sabr_collect">Enregistrer la source active et les suivantes</string>
+    <string name="sabr_speed">Vitesse temporaire des essais</string>
+    <string name="sabr_pause30">Pause à 30 s</string>
+    <string name="sabr_pause90">Pause à 90 s</string>
+    <string name="sabr_dense">Relevés toutes les secondes au lieu de 5 s</string>
+    <string name="sabr_lab_help">Appliquez avant d’ouvrir la vidéo pour un essai complet. Relancez manuellement après une pause. Chaque nouvelle source compte pour un essai. Les 20 derniers restent en mémoire. Enregistrez le lot dans Vidéo et audio avant de fermer l’appli ou de désactiver SABR.</string>
+    <string name="sabr_apply">Appliquer</string>
+    <string name="sabr_mark">Marquer cet instant</string>
+    <string name="sabr_marked">Repère ajouté</string>
+    <string name="sabr_copy_batch">Copier le comparatif</string>
+    <string name="sabr_clear_batch">Effacer le lot</string>
+    <string name="sabr_clear_confirm">Arrêter la collecte et effacer tous les essais en mémoire ?</string>
+    <string name="sabr_save">Enregistrer le lot SABR (.txt)</string>
+    <string name="sabr_save_summary">Exporter les essais détaillés dans un seul fichier. Aucun envoi automatique.</string>
+    <string name="sabr_saved">Lot SABR enregistré</string>
+    <string name="sabr_save_error">Échec de l’enregistrement du lot SABR. Vérifiez la destination.</string>
+    <string name="sabr_batch_empty">Activez la collecte dans Labo SABR et ouvrez une vidéo.</string>
+    <string name="sabr_log_summary">Copiez le dernier journal sans identifiant vidéo, lien ni jeton. Désactiver SABR efface le journal et le lot.</string>
+    <string-array name="sabr_speeds">
+        <item>Vitesse du lecteur</item>
+        <item>0,75×</item>
+        <item>1×</item>
+        <item>1,25×</item>
+    </string-array>
 </resources>

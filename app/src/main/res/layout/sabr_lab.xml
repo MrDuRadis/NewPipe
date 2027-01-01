@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingLeft="20dp"
+        android:paddingRight="20dp">
+        <TextView
+            android:id="@+id/sabr_count"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="12dp"
+            android:textAppearance="?android:attr/textAppearanceMedium" />
+        <CheckBox
+            android:id="@+id/sabr_collect"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/sabr_collect" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:labelFor="@id/sabr_speed"
+            android:text="@string/sabr_speed" />
+        <Spinner
+            android:id="@+id/sabr_speed"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:entries="@array/sabr_speeds" />
+        <CheckBox
+            android:id="@+id/sabr_pause30"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/sabr_pause30" />
+        <CheckBox
+            android:id="@+id/sabr_pause90"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/sabr_pause90" />
+        <CheckBox
+            android:id="@+id/sabr_dense"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/sabr_dense" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingBottom="8dp"
+            android:text="@string/sabr_lab_help" />
+        <Button
+            android:id="@+id/sabr_mark"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/sabr_mark" />
+        <Button
+            android:id="@+id/sabr_copy_batch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/sabr_copy_batch" />
+        <Button
+            android:id="@+id/sabr_clear_batch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/sabr_clear_batch" />
+    </LinearLayout>
+</ScrollView>
