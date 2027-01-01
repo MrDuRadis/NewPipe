@@ -13,6 +13,8 @@ import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.upstream.BaseDataSource;
 import com.google.android.exoplayer2.upstream.DataSpec;
 
+import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics;
+
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.ConnectException;
@@ -61,6 +63,7 @@ public final class SabrDataSource extends BaseDataSource {
     private SabrSession session;
     private long requestNumber;
     @Nullable private SabrLog log;
+    @Nullable private PoTokenDiagnostics proofDiagnostics;
     private boolean firstBytes;
     private long responseBytes;
     private volatile CountDownLatch cancelled;
@@ -109,6 +112,7 @@ public final class SabrDataSource extends BaseDataSource {
         this.durationMs = durationMs;
         this.renewal = renewal;
         log = template.log;
+        proofDiagnostics = template.proofDiagnostics;
         calls = template.calls;
         track = template.track;
         endpoint = template.endpoint;
@@ -120,6 +124,11 @@ public final class SabrDataSource extends BaseDataSource {
 
     void attachLog(@Nullable final SabrLog itemLog) {
         log = itemLog;
+    }
+
+    // Assigned by the extractor adapter before the source is published to the player.
+    void attachProofDiagnostics(@Nullable final PoTokenDiagnostics diagnostics) {
+        proofDiagnostics = diagnostics;
     }
 
     private void record(final SabrLog.Event event, final long value) {
@@ -345,7 +354,8 @@ public final class SabrDataSource extends BaseDataSource {
         if (log == null || !log.enabled()) {
             return call.execute();
         }
-        log.request(track.audio, requestNumber, track.itag, session.endMs(), session.lastSegment());
+        log.request(track.audio, requestNumber, track.itag, session.endMs(), session.lastSegment(),
+                active.proofDiagnostics);
         final long start = System.nanoTime();
         final Response result;
         try {
@@ -550,7 +560,7 @@ public final class SabrDataSource extends BaseDataSource {
     private void closeResponse() {
         if (response != null) {
             if (reader != null && log != null && log.enabled()) {
-                log.umpResponse(track.audio, requestNumber - 1, reader);
+                log.umpResponse(track.audio, requestNumber - 1, reader, active.proofDiagnostics);
             }
             if (responseBytes > 0) {
                 record(SabrLog.Event.TRACK_BYTES, responseBytes);

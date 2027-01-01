@@ -140,7 +140,7 @@ class PoTokenWebView private constructor(
     @JavascriptInterface
     fun onJsInitializationError(error: String) {
         if (BuildConfig.DEBUG) {
-            Log.e(TAG, "Initialization error from JavaScript: $error")
+            Log.e(TAG, "Initialization error from JavaScript")
         }
         onInitializationErrorCloseAndCancel(buildExceptionForJsError(error))
     }
@@ -152,14 +152,14 @@ class PoTokenWebView private constructor(
     @JavascriptInterface
     fun onRunBotguardResult(botguardResponse: String) {
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "botguardResponse: $botguardResponse")
+            Log.d(TAG, "BotGuard execution finished")
         }
         makeBotguardServiceRequest(
             "https://www.youtube.com/api/jnn/v1/GenerateIT",
             "[ \"$REQUEST_KEY\", \"$botguardResponse\" ]"
         ) { responseBody ->
             if (BuildConfig.DEBUG) {
-                Log.d(TAG, "GenerateIT response: $responseBody")
+                Log.d(TAG, "Integrity response received")
             }
             val (integrityToken, expirationTimeInSeconds) = parseIntegrityTokenData(responseBody)
 
@@ -181,7 +181,7 @@ class PoTokenWebView private constructor(
     //region Obtaining poTokens
     override fun generatePoToken(identifier: String): Single<String> = Single.create { emitter ->
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "generatePoToken() called with identifier $identifier")
+            Log.d(TAG, "generatePoToken() called")
         }
         runOnMainThread(emitter) {
             addPoTokenEmitter(identifier, emitter)
@@ -211,7 +211,7 @@ class PoTokenWebView private constructor(
     @JavascriptInterface
     fun onObtainPoTokenError(identifier: String, error: String) {
         if (BuildConfig.DEBUG) {
-            Log.e(TAG, "obtainPoToken error from JavaScript: $error")
+            Log.e(TAG, "obtainPoToken error from JavaScript")
         }
         popPoTokenEmitter(identifier)?.onError(buildExceptionForJsError(error))
     }
@@ -223,7 +223,7 @@ class PoTokenWebView private constructor(
     @JavascriptInterface
     fun onObtainPoTokenResult(identifier: String, poTokenU8: String) {
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "Generated poToken (before decoding): identifier=$identifier poTokenU8=$poTokenU8")
+            Log.d(TAG, "Generated poToken bytes received")
         }
         val poToken = try {
             u8ToBase64(poTokenU8)
@@ -233,7 +233,7 @@ class PoTokenWebView private constructor(
         }
 
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "Generated poToken: identifier=$identifier poToken=$poToken")
+            Log.d(TAG, "Generated poToken successfully")
         }
         popPoTokenEmitter(identifier)?.onSuccess(poToken)
     }
@@ -241,6 +241,9 @@ class PoTokenWebView private constructor(
     override fun isExpired(): Boolean {
         return Instant.now().isAfter(expirationInstant)
     }
+
+    override fun localExpiryEpochMs(): Long? =
+        runCatching { expirationInstant.toEpochMilli() }.getOrNull()
     //endregion
 
     //region Handling multiple emitters

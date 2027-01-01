@@ -8,7 +8,7 @@ name for serialized download metadata. Its license and author credits are retain
 
 Check out the Android fork and the extractor fork in sibling directories named
 `NewPipe` and `NewPipeExtractor`. Use extractor revision
-`1f0057fee43038969f6f3fdb0fe08c28505ed322`. With JDK 21, the JDK 17 toolchain and
+`a0b9061bfbd158968a7fcff0b3d4eaa26fe7962e`. With JDK 21, the JDK 17 toolchain and
 Android SDK 37 available, run these commands from `NewPipe`.
 
 ```sh
@@ -264,3 +264,31 @@ fails the fixture. The test does not generate, authenticate or replay real
 proofs, and cannot determine whether a live server accepts a proof.
 The owner chose to retain the native SABR player; an embedded official
 player is not within the scope of this experiment.
+
+
+### Preview 33: provider lifetime observations (diagnostic only)
+
+The optional metadata follows the exact ordinary WEB streaming-URL proof from the
+provider result to its extracted manifest and each selected track, including any
+independent permitted URL renewal. It is not proof of native SABR attestation.
+The copied SABR report appends `proofOrigin` (FRESH, REUSED, RECOVERED or UNKNOWN),
+`proofAgeMs` (monotonic age since streaming-proof generation), and
+`proofLocalRemainingMs` (signed time to the provider's existing local safety-margin
+deadline, or null if unknown) to request and UMP response lines. The field
+`proofKind=WEB_STREAMING_URL` labels provenance, not accepted server scope.
+The existing extraction status covers unavailable or failed provider generation.
+No raw token, identifier, cookie, or response payload is included by these new
+observations. The observations are transient and do not affect serialization of
+requests, manifest equality, renewal, or the terminal required state. Existing
+provider debug statements that printed raw proofs, identifiers and challenge
+results have been replaced with fixed messages.
+
+For this test use authorized long-form content, let the native source play until
+it stops or has played for at least ten minutes, then copy the bounded SABR log.
+Do not reset or retry a session in response to an explicit attestation requirement.
+If the required status arrives with a recently generated proof and substantial
+local lifetime remaining, its local expiry is not a sufficient explanation.
+This still does not establish server acceptance or a supported native proof scope.
+The cross-fork offline test uses synthetic provider observations and checks that
+they survive extraction and are associated with the terminal response without a
+further POST. The tested proof remains unchanged.

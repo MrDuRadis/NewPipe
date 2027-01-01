@@ -25,6 +25,7 @@ import org.schabi.newpipe.extractor.NewPipe;
 import org.schabi.newpipe.extractor.downloader.Downloader;
 import org.schabi.newpipe.extractor.downloader.Request;
 import org.schabi.newpipe.extractor.downloader.Response;
+import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics;
 import org.schabi.newpipe.extractor.services.youtube.PoTokenResult;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper;
@@ -62,7 +63,9 @@ public final class SabrExtractorAdapterTest {
         YoutubeJavaScriptPlayerManager.clearAllCaches();
         YoutubeParsingHelper.resetClientVersion();
         YoutubeStreamExtractor.setPoTokenProvider(id ->
-                new PoTokenResult("fixture-visitor", "fixture-player", "-g=="));
+                new PoTokenResult("fixture-visitor", "fixture-player", "-g==",
+                        new PoTokenDiagnostics(PoTokenDiagnostics.Origin.FRESH,
+                                System.nanoTime(), System.currentTimeMillis() + 600000)));
         NewPipe.init(new Downloader() {
             @Override
             public Response execute(final Request request) {
@@ -307,7 +310,27 @@ public final class SabrExtractorAdapterTest {
         assertTrue(report.contains("outcome=CONTROL_WAIT"));
         assertTrue(report.contains("outcome=COMPLETE_PENDING"));
         assertTrue(report.contains("outcome=ATTESTATION_REQUIRED"));
-        assertTrue(!report.contains("fixture-player") && !report.contains("-g=="));
+        assertTrue(report.lines().anyMatch(line -> line.contains("outcome=ATTESTATION_REQUIRED")
+                && line.contains("proofOrigin=FRESH") && line.contains("proofAgeMs=")
+                && line.contains("proofLocalRemainingMs=")));
+        assertTrue(report.lines().anyMatch(line -> line.contains("REQUEST 0")
+                && line.contains("proofKind=WEB_STREAMING_URL")));
+        assertTrue(!report.contains("fixture-player") && !report.contains("-g==")
+                && !report.contains("fixture-visitor"));
+    }
+
+    @Test
+    public void keepsProofObservationsWithTheOriginalManifest() throws Exception {
+        final YoutubeSabrStream initial = extract();
+        YoutubeStreamExtractor.setPoTokenProvider(id ->
+                new PoTokenResult("fixture-visitor", "fixture-player", "-g==",
+                        new PoTokenDiagnostics(PoTokenDiagnostics.Origin.REUSED,
+                                System.nanoTime(), null)));
+        final YoutubeSabrStream other = extract();
+        assertEquals(PoTokenDiagnostics.Origin.FRESH,
+                initial.getSabrData().getProofDiagnostics().snapshot().origin());
+        assertEquals(PoTokenDiagnostics.Origin.REUSED,
+                other.getSabrData().getProofDiagnostics().snapshot().origin());
     }
 
     @Test

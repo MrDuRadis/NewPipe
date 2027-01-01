@@ -22,6 +22,9 @@ interface PoTokenGenerator : Closeable {
      */
     fun isExpired(): Boolean
 
+    /** Local safety-margin deadline for diagnostics only, if known. */
+    fun localExpiryEpochMs(): Long? = null
+
     interface Factory {
         /**
          * Initializes a [PoTokenGenerator] by loading the BotGuard VM, running it, and obtaining

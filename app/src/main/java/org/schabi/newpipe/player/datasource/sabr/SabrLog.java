@@ -3,6 +3,7 @@ package org.schabi.newpipe.player.datasource.sabr;
 
 import androidx.annotation.Nullable;
 
+import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics;
 import org.schabi.newpipe.extractor.services.youtube.extractors.WebSabrSession;
 
 import java.util.ArrayDeque;
@@ -127,10 +128,11 @@ public final class SabrLog {
     }
 
     synchronized void request(final boolean audio, final long number, final int itag,
-                              final long positionMs, final int segment) {
+                              final long positionMs, final int segment,
+                              @Nullable final PoTokenDiagnostics diagnostics) {
         requests++;
         add(label(audio) + "REQUEST " + number + " itag=" + itag
-                + " endMs=" + positionMs + " lastSegment=" + segment);
+                + " endMs=" + positionMs + " lastSegment=" + segment + proof(diagnostics));
     }
 
     synchronized void response(final boolean audio, final long number, final int code,
@@ -143,8 +145,20 @@ public final class SabrLog {
                 + " type=" + type + " declaredBytes=" + length + " h2=" + http2);
     }
 
-    void umpResponse(final boolean audio, final long number, final UmpTrackReader reader) {
-        add(label(audio) + "UMP_RESPONSE rn=" + number + " " + reader.diagnostics());
+    void umpResponse(final boolean audio, final long number, final UmpTrackReader reader,
+                     @Nullable final PoTokenDiagnostics diagnostics) {
+        add(label(audio) + "UMP_RESPONSE rn=" + number + " " + reader.diagnostics()
+                + proof(diagnostics));
+    }
+
+    private static String proof(@Nullable final PoTokenDiagnostics diagnostics) {
+        if (diagnostics == null) {
+            return " proofOrigin=UNKNOWN";
+        }
+        final var value = diagnostics.snapshot();
+        return " proofOrigin=" + value.origin() + " proofAgeMs=" + value.ageMs()
+                + " proofLocalRemainingMs=" + value.localRemainingMs()
+                + " proofKind=WEB_STREAMING_URL";
     }
 
     void failed(final boolean audio, final long number, final long waitMs, final Failure kind) {
