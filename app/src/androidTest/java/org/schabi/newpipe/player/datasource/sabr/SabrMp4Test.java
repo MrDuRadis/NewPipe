@@ -9,11 +9,17 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import android.app.Instrumentation;
 import android.util.Base64;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.google.android.exoplayer2.C;
+import com.google.android.exoplayer2.ExoPlayer;
+import com.google.android.exoplayer2.PlaybackException;
+import com.google.android.exoplayer2.Player;
+import com.google.android.exoplayer2.Tracks;
 import com.google.android.exoplayer2.Format;
 import com.google.android.exoplayer2.extractor.DefaultExtractorInput;
 import com.google.android.exoplayer2.extractor.Extractor;
@@ -22,6 +28,7 @@ import com.google.android.exoplayer2.extractor.PositionHolder;
 import com.google.android.exoplayer2.extractor.SeekMap;
 import com.google.android.exoplayer2.extractor.TrackOutput;
 import com.google.android.exoplayer2.extractor.mp4.FragmentedMp4Extractor;
+import com.google.android.exoplayer2.source.MediaSource;
 import com.google.android.exoplayer2.source.SampleQueue;
 import com.google.android.exoplayer2.upstream.DataSpec;
 import com.google.android.exoplayer2.upstream.DefaultAllocator;
@@ -30,7 +37,13 @@ import com.google.android.exoplayer2.util.MimeTypes;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import com.google.protobuf.CodedInputStream;
+
+import java.io.IOException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -65,8 +78,32 @@ public final class SabrMp4Test {
                     + "IAcBGCAHAAAAZG1vb2YAAAAQbWZoZAAAAAAAAAACAAAATHRyYWYAAAAcdGZoZAACADgAAAAB"
                     + "AAAEAAAAAAQCAAAAAAAAFHRmZHQBAAAAAAAAAAAAEAAAAAAUdHJ1bgAAAAEAAAAEAAAAbAAA"
                     + "ABhtZGF0ARggBwEYIAcBGCAHARggBw==";
-    private static final int INIT_BYTES = 692;
-    private static final int FRAGMENT_BYTES = 124;
+    // Four locally generated black H.264 frames at 64 ms per frame.
+    // ffmpeg -f lavfi -i color=black:s=64x64:r=125/8 -frames:v 4 -c:v libx264
+    //   -profile:v baseline -preset ultrafast -g 2 -bf 0 -pix_fmt yuv420p -fflags +bitexact
+    //   -flags:v +bitexact -bsf:v filter_units=remove_types=6
+    //   -movflags +empty_moov+default_base_moof+skip_trailer+frag_keyframe -f mp4 black.mp4
+    private static final String BLACK =
+            "AAAAHGZ0eXBpc281AAACAGlzbzVpc282bXA0MQAAAsBtb292AAAAbG12aGQAAAAAAAAAAAAA"
+                    + "AAAAAAPoAAAAAAABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAA"
+                    + "AAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAB53RyYWsAAABcdGtoZAAA"
+                    + "AAMAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAA"
+                    + "AAEAAAAAAAAAAAAAAAAAAEAAAAAAQAAAAEAAAAAAAYNtZGlhAAAAIG1kaGQAAAAAAAAAAAAA"
+                    + "AAAAAD6AAAAAAFXEAAAAAAAtaGRscgAAAAAAAAAAdmlkZQAAAAAAAAAAAAAAAFZpZGVvSGFu"
+                    + "ZGxlcgAAAAEubWluZgAAABR2bWhkAAAAAQAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAA"
+                    + "AAABAAAADHVybCAAAAABAAAA7nN0YmwAAACic3RzZAAAAAAAAAABAAAAkmF2YzEAAAAAAAAA"
+                    + "AQAAAAAAAAAAAAAAAAAAAAAAQABAAEgAAABIAAAAAAAAAAEMTGF2YyBsaWJ4MjY0AAAAAAAA"
+                    + "AAAAAAAAAAAAAAAAAAAY//8AAAAsYXZjQwFCwAr/4QAVZ0LACtoQmwEQAAADAIAAAA+g8SJq"
+                    + "AQAEaM4PyAAAABBwYXNwAAAAAQAAAAEAAAAQc3R0cwAAAAAAAAAAAAAAEHN0c2MAAAAAAAAA"
+                    + "AAAAABRzdHN6AAAAAAAAAAAAAAAAAAAAEHN0Y28AAAAAAAAAAAAAAChtdmV4AAAAIHRyZXgA"
+                    + "AAAAAAAAAQAAAAEAAAAAAAAAAAAAAAAAAAA9dWR0YQAAADVtZXRhAAAAAAAAACFoZGxyAAAA"
+                    + "AAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAAhpbHN0AAAAcG1vb2YAAAAQbWZoZAAAAAAAAAAB"
+                    + "AAAAWHRyYWYAAAAcdGZoZAACADgAAAABAAAEAAAAABoBAQAAAAAAFHRmZHQBAAAAAAAAAAAA"
+                    + "AAAAAAAgdHJ1bgAAAgUAAAACAAAAeAIAAAAAAAAaAAAACgAAACxtZGF0AAAAFmWIhDomKAAJ"
+                    + "AsnJyddddddddddddeAAAAAGQZogEKCMAAAAcG1vb2YAAAAQbWZoZAAAAAAAAAACAAAAWHRy"
+                    + "YWYAAAAcdGZoZAACADgAAAABAAAEAAAAABsBAQAAAAAAFHRmZHQBAAAAAAAAAAAACAAAAAAg"
+                    + "dHJ1bgAAAgUAAAACAAAAeAIAAAAAAAAbAAAACgAAAC1tZGF0AAAAF2WIggLomKAAKvMnJydd"
+                    + "ddddddddddeAAAAABkGaIBCgjA==";
 
     private static void write(final Buffer output, final int... values) {
         for (final int value : values) {
@@ -74,46 +111,92 @@ public final class SabrMp4Test {
         }
     }
 
-    private static byte[] response(final int index) {
-        final byte[] mp4 = Base64.decode(SILENCE, Base64.DEFAULT);
-        final Buffer output = new Buffer();
-        if (index == 0) {
-            // Track metadata, then ftyp and moov. The header length is protobuf encoded.
-            write(output, 42, 9, 10, 1, 'v', 18, 2, 8, 42, 32, 2);
-            write(output, 20, 12, 8, 1, 18, 1, 'v', 24, 42, 64, 1, 112, 180, 5);
-            // UMP length includes one header ID byte before the initialization payload.
-            write(output, 21, 181, 10, 1);
-            output.write(mp4, 0, INIT_BYTES);
-            write(output, 22, 1, 1);
-        }
-        // Each response supplies one moof/mdat pair covering 128 ms.
-        write(output, 20, 16 + index, 8, 2, 18, 1, 'v', 24, 42, 72, index + 1, 88);
-        if (index == 0) {
-            write(output, 0);
+    private static void segment(final Buffer output, final int itag, final int number,
+                                final byte[] mp4, final int start, final int length) {
+        final Buffer header = new Buffer();
+        write(header, 8, 1, 18, 1, 'v', 24, itag);
+        if (number == 0) {
+            write(header, 64, 1);
         } else {
-            write(output, 128, 1);
+            write(header, 72, number, 88);
+            if (number == 1) {
+                write(header, 0);
+            } else {
+                write(header, 128, 1);
+            }
+            write(header, 96, 128, 1);
         }
-        write(output, 96, 128, 1, 112, FRAGMENT_BYTES, 21, FRAGMENT_BYTES + 1, 2);
-        output.write(mp4, INIT_BYTES + FRAGMENT_BYTES * index, FRAGMENT_BYTES);
-        write(output, 22, 1, 2);
+        // Protobuf varint in the media header, UMP prefix integer in the envelope.
+        header.writeByte(112);
+        if (length < 128) {
+            header.writeByte(length);
+        } else {
+            write(header, 128 | (length & 127), length >> 7);
+        }
+        write(output, 20, (int) header.size());
+        output.write(header.readByteArray());
+        final int size = length + 1;
+        if (size < 128) {
+            write(output, 21, size);
+        } else {
+            write(output, 21, 128 | (size & 63), size >> 6);
+        }
+        output.writeByte(1).write(mp4, start, length);
+        write(output, 22, 1, 1);
+    }
+
+    private static byte[] response(final boolean audio, final boolean init, final int index) {
+        final byte[] mp4 = Base64.decode(audio ? SILENCE : BLACK, Base64.DEFAULT);
+        final int itag = audio ? 42 : 43;
+        final int first = audio ? 692 : 732;
+        final int second = audio ? 816 : 888;
+        final Buffer output = new Buffer();
+        if (init) {
+            write(output, 42, 9, 10, 1, 'v', 18, 2, 8, itag, 32, 2);
+            segment(output, itag, 0, mp4, 0, first);
+        }
+        final int start = index == 0 ? first : second;
+        final int end = index == 0 ? second : mp4.length;
+        segment(output, itag, index + 1, mp4, start, end - start);
         return output.readByteArray();
+    }
+
+    private static long requestedTime(final okhttp3.Request request) throws IOException {
+        final Buffer buffer = new Buffer();
+        request.body().writeTo(buffer);
+        final CodedInputStream input = CodedInputStream.newInstance(buffer.readByteArray());
+        if (input.readTag() != 10) {
+            throw new IOException("Missing client state");
+        }
+        final CodedInputStream state = CodedInputStream.newInstance(input.readByteArray());
+        if (state.readTag() != 224) {
+            throw new IOException("Missing player time");
+        }
+        return state.readInt64();
+    }
+
+    private static SabrDataSource fixture(final boolean audio, final AtomicInteger calls)
+            throws IOException {
+        final OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            final long time = requestedTime(chain.request());
+            if (time < 0 || time >= 256 || calls.incrementAndGet() > 8) {
+                throw new IOException("Unexpected fixture request");
+            }
+            final boolean init = "0".equals(chain.request().url().queryParameter("rn"));
+            final byte[] media = response(audio, init, time < 128 ? 0 : 1);
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("fixture").body(ResponseBody.create(media,
+                            MediaType.get("application/vnd.yt-ump"))).build();
+        }).build();
+        return new SabrDataSource("https://fixture.googlevideo.com/videoplayback",
+                new SabrTrack("v", audio ? 42 : 43, 0, "", audio, 1, "x"),
+                new byte[]{1}, new byte[]{2}, client);
     }
 
     @Test
     public void preservesAacSamplesAcrossResponses() throws Exception {
         final AtomicInteger calls = new AtomicInteger();
-        final OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
-            final int index = calls.getAndIncrement();
-            assertTrue(index < 2);
-            assertEquals(Integer.toString(index), chain.request().url().queryParameter("rn"));
-            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
-                    .code(200).message("fixture").body(ResponseBody.create(response(index),
-                            MediaType.get("application/vnd.yt-ump"))).build();
-        }).build();
-        final SabrDataSource source = new SabrDataSource(
-                "https://fixture.googlevideo.com/videoplayback",
-                new SabrTrack("v", 42, 0, "", true, 1, "x"),
-                new byte[]{1}, new byte[]{2}, client);
+        final SabrDataSource source = fixture(true, calls);
         final SampleQueue queue = SampleQueue.createWithoutDrm(new DefaultAllocator(true, 4096));
         final FragmentedMp4Extractor extractor = new FragmentedMp4Extractor();
         try {
@@ -158,6 +241,77 @@ public final class SabrMp4Test {
             source.close();
             extractor.release();
             queue.release();
+        }
+    }
+
+    @Test
+    public void playsBothTracksAndSeeksToTheSecondFragment() throws Exception {
+        final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        final AtomicInteger audioCalls = new AtomicInteger();
+        final AtomicInteger videoCalls = new AtomicInteger();
+        final MediaSource source = SabrMediaSource.create(256,
+                fixture(true, audioCalls), fixture(false, videoCalls));
+        final AtomicReference<ExoPlayer> reference = new AtomicReference<>();
+        final AtomicReference<PlaybackException> failure = new AtomicReference<>();
+        final CountDownLatch ended = new CountDownLatch(1);
+        final AtomicInteger selected = new AtomicInteger();
+        final AtomicInteger seeks = new AtomicInteger();
+        try {
+            instrumentation.runOnMainSync(() -> {
+                final ExoPlayer player = new ExoPlayer.Builder(
+                        instrumentation.getTargetContext()).build();
+                reference.set(player);
+                player.addListener(new Player.Listener() {
+                    private boolean started;
+
+                    @Override
+                    public void onPlayerError(final PlaybackException error) {
+                        failure.set(error);
+                        ended.countDown();
+                    }
+
+                    @Override
+                    public void onPositionDiscontinuity(final Player.PositionInfo oldPosition,
+                                                        final Player.PositionInfo newPosition,
+                                                        final int reason) {
+                        if (reason == Player.DISCONTINUITY_REASON_SEEK
+                                && newPosition.positionMs == 128) {
+                            seeks.incrementAndGet();
+                        }
+                    }
+
+                    @Override
+                    public void onPlaybackStateChanged(final int state) {
+                        if (state == Player.STATE_READY && !started) {
+                            started = true;
+                            final Tracks tracks = player.getCurrentTracks();
+                            if (player.isCurrentMediaItemSeekable()
+                                    && tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
+                                    && tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
+                                selected.incrementAndGet();
+                            }
+                            player.seekTo(128);
+                            player.play();
+                        } else if (state == Player.STATE_ENDED) {
+                            ended.countDown();
+                        }
+                    }
+                });
+                player.setMediaSource(source);
+                player.prepare();
+            });
+            assertTrue("Playback timed out", ended.await(30, TimeUnit.SECONDS));
+            if (failure.get() != null) {
+                throw new AssertionError("Playback failed", failure.get());
+            }
+            assertEquals(1, selected.get());
+            assertEquals(1, seeks.get());
+            assertTrue(audioCalls.get() >= 2);
+            assertTrue(videoCalls.get() >= 2);
+        } finally {
+            if (reference.get() != null) {
+                instrumentation.runOnMainSync(() -> reference.get().release());
+            }
         }
     }
 }
