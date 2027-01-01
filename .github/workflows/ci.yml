@@ -179,6 +179,7 @@ jobs:
               "showsTheActualFallbackWithoutChangingQualityIndices",
               "distinguishesWebFailuresForEachItem",
               "recoversOnlyTheDeniedQueueEntryAndKeepsItsLog",
+              "recoversAudioAfterOpeningDenial",
               "refusesFallbackWithoutADirectSourceOrAfterReady",
               "invalidatesOnlyStreamEntriesForTheSelectedService",
               "exportsOnlyTheActiveItemWithoutIdentifiersOrCredentials",

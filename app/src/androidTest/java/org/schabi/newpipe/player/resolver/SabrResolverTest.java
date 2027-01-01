@@ -239,7 +239,10 @@ public final class SabrResolverTest {
         final var log = StreamInfoTag.logOf(active);
         final var denial = new SabrDataSource.ForbiddenException(log);
         assertFalse(recovery.claim(other, tag(player.resolve(info), info), denial, 0));
+        final var secondTrack = new SabrDataSource.ForbiddenException(log);
+        assertFalse(secondTrack.alreadyRecovered());
         assertTrue(recovery.claim(item, active, denial, 5307));
+        assertTrue(secondTrack.alreadyRecovered());
         assertFalse(recovery.claim(item, active, denial, 5307));
         assertNull(recovery.forItem(other));
 
@@ -331,13 +334,31 @@ public final class SabrResolverTest {
         assertTrue(StreamCatalog.direct(info).getVideoOnlyStreams().isEmpty());
     }
 
+    private static UriAudioStream directAudio() {
+        return new UriAudioStream("primary", null, null, false,
+                AudioMediaFormat.M4A, 96000, 44100, 2, null, false, "mp4a.40.2",
+                endpoint(HttpDeliverySource.HttpMethod.GET), StreamingProtocol.PROGRESSIVE);
+    }
+
+    @Test
+    public void recoversAudioAfterOpeningDenial() {
+        final var info = info("Ag==");
+        info.setStreams(List.of(info.getStreams().get(0), directAudio()));
+        final var item = new PlayQueueItem(info);
+        final var player = new AudioPlaybackResolver(context, new PlayerDataSource(context, null));
+        final var active = tag(player.resolve(info), info);
+        final var log = StreamInfoTag.logOf(active);
+        final var recovery = new SabrPlayback.Recovery();
+        assertTrue(recovery.claim(item, active, new SabrDataSource.ForbiddenException(log), 0));
+        final var direct = player.resolve(info, recovery.forItem(item)).getMediaItem();
+        assertEquals(URL, direct.localConfiguration.uri.toString());
+        assertSame(log, StreamInfoTag.logOf(MediaItemTag.from(direct).get()));
+    }
+
     @Test
     public void fallsBackBeforePlaybackWhenWebSessionIsIncomplete() {
         final StreamInfo info = info(null);
-        final var audio = new UriAudioStream("primary", null, null, false,
-                AudioMediaFormat.M4A, 96000, 44100, 2, null, false, "mp4a.40.2",
-                endpoint(HttpDeliverySource.HttpMethod.GET), StreamingProtocol.PROGRESSIVE);
-        info.setStreams(List.of(info.getStreams().get(0), audio));
+        info.setStreams(List.of(info.getStreams().get(0), directAudio()));
         final var player = new AudioPlaybackResolver(context, new PlayerDataSource(context, null));
         final MediaSource source = player.resolve(info);
         assertNotNull(source);
