@@ -212,6 +212,7 @@ jobs:
               "resolvesWebInBothPlayersAndPreservesQueueMetadata",
               "showsTheActualFallbackWithoutChangingQualityIndices",
               "distinguishesWebFailuresForEachItem",
+              "liveProbeReportsOnlyTheExtractionCategory",
               "describesPreparationFailureBeforeAnyMediaRequest",
               "recoversOnlyTheDeniedQueueEntryAndKeepsItsLog",
               "recoversIncompleteStartupResponseWithoutReportingADenial",
