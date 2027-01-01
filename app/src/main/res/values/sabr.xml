@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_sabr_key" translatable="false">experimental_web_sabr</string>
+    <string name="web_sabr_title">Try YouTube WEB SABR</string>
+    <string name="web_sabr_summary">Prefer WEB SABR for compatible videos and background audio. Reopen the video after changing this setting. Downloads use ordinary URLs.</string>
+</resources>

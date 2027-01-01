@@ -21,7 +21,14 @@ The last command needs an emulator or device. CI checks out the same extractor
 inside the Android workspace for the app jobs. The standalone build uses a sibling
 checkout. Both compile the same adapter, transport and selection code.
 
-For on-demand playback the internal resolvers prefer one WEB session with M4A
+In **Settings → Video and audio** enable **Try YouTube WEB SABR**, then reopen
+a video. The switch is off by default. When the video resolver selects WEB, the
+quality menu shows **SABR** before the format. This indicates source selection
+only. A playback test still needs to check whether the server delivers media.
+Turn the switch off and reopen the same video to compare with the direct path
+on the same extractor. This does not restore the older extractor version.
+
+When enabled for on-demand playback the internal resolvers prefer one WEB session with M4A
 audio and, in video mode, supported AVC video. They preserve the app's metadata,
 quality and language choices. Unsupported selections and incomplete sessions can
 use the ordinary URL path before any media request. The transport stops on denial.

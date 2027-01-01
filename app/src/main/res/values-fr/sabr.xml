@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_sabr_title">Tester YouTube WEB SABR</string>
+    <string name="web_sabr_summary">Privilégier WEB SABR pour les vidéos compatibles et la lecture en arrière-plan. Rouvrez la vidéo après ce changement. Les téléchargements utilisent les URL classiques.</string>
+</resources>

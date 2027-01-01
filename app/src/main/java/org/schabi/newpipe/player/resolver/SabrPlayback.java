@@ -4,9 +4,11 @@ package org.schabi.newpipe.player.resolver;
 import android.content.Context;
 
 import androidx.annotation.Nullable;
+import androidx.preference.PreferenceManager;
 
 import com.google.android.exoplayer2.source.MediaSource;
 
+import org.schabi.newpipe.R;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.interfaces.base.BaseAudioStream;
 import org.schabi.newpipe.extractor.stream.interfaces.base.BaseVideoStream;
@@ -19,14 +21,22 @@ import java.io.IOException;
 import java.util.List;
 
 /** Choose a single WEB session before playback. No fallback after an HTTP request. */
-final class SabrPlayback {
+public final class SabrPlayback {
     private SabrPlayback() { }
+
+    public static boolean isEnabled(final Context context) {
+        return PreferenceManager.getDefaultSharedPreferences(context)
+                .getBoolean(context.getString(R.string.web_sabr_key), false);
+    }
 
     @Nullable
     static MediaSource resolve(final Context context, final StreamInfo info,
                                @Nullable final String language,
                                @Nullable final VideoPlaybackResolver.QualityResolver quality,
                                @Nullable final String resolution) {
+        if (!isEnabled(context)) {
+            return null;
+        }
         final StreamCatalog web = StreamCatalog.web(info);
         if (web.getManifest() == null || web.getAudioStreams().isEmpty()) {
             return null;

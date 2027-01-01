@@ -67,6 +67,7 @@ import org.schabi.newpipe.extractor.MediaFormat;
 import org.schabi.newpipe.player.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamSegment;
+import org.schabi.newpipe.player.stream.DeliveryMethod;
 import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.views.ChaptersSeekBar;
 import org.schabi.newpipe.fragments.detail.VideoDetailFragment;
@@ -1167,8 +1168,8 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
 
         for (int i = 0; i < availableStreams.size(); i++) {
             final VideoStream videoStream = availableStreams.get(i);
-            qualityPopupMenu.getMenu().add(POPUP_MENU_ID_QUALITY, i, Menu.NONE, MediaFormat
-                    .getNameById(videoStream.getFormatId()) + " " + videoStream.getResolution());
+            qualityPopupMenu.getMenu().add(POPUP_MENU_ID_QUALITY, i, Menu.NONE,
+                    qualityLabel(videoStream));
         }
         qualityPopupMenu.setOnMenuItemClickListener(this);
         qualityPopupMenu.setOnDismissListener(this);
@@ -1304,12 +1305,18 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
 
     protected abstract void onPlaybackSpeedClicked();
 
+    private static String qualityLabel(final VideoStream stream) {
+        final String protocol = stream.getDeliveryMethod() == DeliveryMethod.SABR ? "SABR " : "";
+        return protocol + MediaFormat.getNameById(stream.getFormatId()) + " "
+                + stream.getResolution();
+    }
+
     private void onQualityClicked() {
         qualityPopupMenu.show();
         isSomePopupMenuVisible = true;
 
         player.getSelectedVideoStream()
-                .map(s -> MediaFormat.getNameById(s.getFormatId()) + " " + s.getResolution())
+                .map(VideoPlayerUi::qualityLabel)
                 .ifPresent(binding.qualityTextView::setText);
     }
 
