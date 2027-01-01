@@ -19,6 +19,8 @@ final class UmpTrackReader {
     private static final int MEDIA_HEADER = 20;
     private static final int MEDIA = 21;
     private static final int MEDIA_END = 22;
+    private static final int NEXT_REQUEST_POLICY = 35;
+    private static final int FORMAT_METADATA = 42;
     private static final int REDIRECT = 43;
     private static final int SERVER_ERROR = 44;
     private static final int SEEK = 45;
@@ -30,6 +32,7 @@ final class UmpTrackReader {
 
     private final DataInputStream input;
     private final SabrTrack track;
+    private final SabrSession session;
     private final boolean[] active = new boolean[256];
     private final byte[] scratch = new byte[4096];
     private int current = -1;
@@ -41,6 +44,11 @@ final class UmpTrackReader {
     private boolean ended;
 
     UmpTrackReader(final InputStream source, final SabrTrack track) {
+        this(source, track, null);
+    }
+
+    UmpTrackReader(final InputStream source, final SabrTrack track, final SabrSession session) {
+        this.session = session;
         this.input = new DataInputStream(source);
         this.track = track;
     }
@@ -94,6 +102,20 @@ final class UmpTrackReader {
             case MEDIA_END:
                 finish(length);
                 break;
+            case NEXT_REQUEST_POLICY:
+                if (session != null) {
+                    session.policy(metadata(length));
+                } else {
+                    discard(length);
+                }
+                break;
+            case FORMAT_METADATA:
+                if (session != null) {
+                    session.metadata(metadata(length));
+                } else {
+                    discard(length);
+                }
+                break;
             case REDIRECT:
             case SERVER_ERROR:
             case SEEK:
@@ -116,6 +138,9 @@ final class UmpTrackReader {
         if (header.itag == track.itag) {
             if (!track.matches(header) || current != -1 || header.compressed) {
                 throw new IOException("Incompatible UMP segment");
+            }
+            if (session != null) {
+                session.start(header);
             }
             current = id;
             expected = header.length;
@@ -154,6 +179,9 @@ final class UmpTrackReader {
         if (current == id) {
             if (received == 0 || (expected >= 0 && received != expected)) {
                 throw new EOFException("Incomplete UMP segment");
+            }
+            if (session != null) {
+                session.finish();
             }
             current = -1;
             completed = true;
