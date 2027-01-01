@@ -44,26 +44,31 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@v6
+      - &checkout
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Check out the matching extractor
+      - &extractor
+        name: Check out the matching extractor
         uses: actions/checkout@v6
         with:
           repository: MrDuRadis/NewPipeExtractor
           ref: ee212ed23e89750f1d96bbb1c870a5f77d8eddfa
           path: NewPipeExtractor
           persist-credentials: false
-      - uses: gradle/actions/wrapper-validation@v6
+      - &wrapper
+        uses: gradle/actions/wrapper-validation@v6
 
-      - name: create and checkout branch
+      - &branch
+        name: create and checkout branch
         # push events already checked out the branch
         if: github.event_name == 'pull_request'
         env:
           BRANCH: ${{ github.head_ref }}
         run: git checkout -B "$BRANCH"
 
-      - name: set up JDK
+      - &jdk
+        name: set up JDK
         uses: actions/setup-java@v5
         with:
           java-version: |
@@ -72,19 +77,19 @@ jobs:
           distribution: "temurin"
           cache: 'gradle'
 
-      - name: Isolate the SABR preview from previous debug signatures
+      - &preview-id
+        name: Isolate the SABR preview from previous debug signatures
         if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
         run: echo "ORG_GRADLE_PROJECT_sabrPreview=${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
 
-      - name: Build continuous APK and run JVM tests
+      - name: Run JVM tests and lint (also build APK outside SABR previews)
         # use lintDebug to also run ktlint on shared files
         run: |
           if [[ -n "${ORG_GRADLE_PROJECT_sabrPreview:-}" ]]; then
-            # Release R8 and Kotlin memory before starting debug lint on the fork.
+            # Keep tests and lint in separate processes to bound peak memory.
             options=(--no-daemon --stacktrace -DskipFormatKtlint
               -Pkotlin.compiler.execution.strategy=in-process
               "-Dorg.gradle.jvmargs=-Xmx4096M --add-opens jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED")
-            ./gradlew assembleContinuous --max-workers=2 "${options[@]}"
             ./gradlew testDebugUnitTest --max-workers=2 "${options[@]}"
             ./gradlew lintDebug --max-workers=1 "${options[@]}"
           else
@@ -117,14 +122,51 @@ jobs:
           PY
 
       - name: Upload APK
+        if: env.ORG_GRADLE_PROJECT_sabrPreview == ''
         uses: actions/upload-artifact@v7
         with:
           name: app
           path: app/build/outputs/apk/continuous/*.apk
 
+  # R8 can run alongside the JVM checks without sharing their Gradle heap.
+  assemble-preview:
+    if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      candidate: ${{ steps.stage.outputs.artifact-id }}
+      checksum: ${{ steps.hash.outputs.sha256 }}
+    steps:
+      - *checkout
+      - *extractor
+      - *wrapper
+      - *branch
+      - *jdk
+      - *preview-id
+      - name: Build the minified SABR preview
+        run: >-
+          ./gradlew assembleContinuous --max-workers=2 --no-daemon --stacktrace
+          -DskipFormatKtlint -Pkotlin.compiler.execution.strategy=in-process
+          "-Dorg.gradle.jvmargs=-Xmx4096M --add-opens jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED"
+      - name: Record the APK checksum
+        id: hash
+        run: |
+          apk=app/build/outputs/apk/continuous/app-continuous.apk
+          echo "sha256=$(sha256sum "$apk" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Stage the unverified APK for the installation check
+        id: stage
+        uses: actions/upload-artifact@v7
+        with:
+          name: unverified-b${{ github.run_number }}a${{ github.run_attempt }}
+          path: app/build/outputs/apk/continuous/app-continuous.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
   install-preview:
     if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
-    needs: build-and-test-jvm
+    needs: [build-and-test-jvm, assemble-preview]
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
@@ -132,8 +174,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v5
         with:
-          name: app
+          artifact-ids: ${{ needs.assemble-preview.outputs.candidate }}
+          merge-multiple: true
           path: preview
+      - name: Check that the APK matches the build
+        env:
+          SHA256: ${{ needs.assemble-preview.outputs.checksum }}
+        run: echo "$SHA256  preview/app-continuous.apk" | sha256sum --check
       - name: Verify the preview package and signer
         run: |
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
@@ -155,6 +202,13 @@ jobs:
           script: |
             adb install preview/app-continuous.apk
             adb shell pm path "$PREVIEW_APP_ID" | grep '^package:'
+      - name: Upload the checked APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: app
+          path: preview/app-continuous.apk
+          if-no-files-found: error
+          compression-level: 0
 
   test-android:
     if: github.event_name != 'workflow_dispatch' || inputs.sabr_live_video_id == ''
