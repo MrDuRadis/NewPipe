@@ -502,7 +502,10 @@ public final class SabrDataSource extends BaseDataSource {
             throw new IOException("Unexpected SABR response type");
         }
         session.beginResponse(playhead == null ? -1 : playerTimeMs);
-        reader = new UmpTrackReader(response.body().byteStream(), track, session);
+        final SabrLog report = log;
+        final int callId = logCall;
+        reader = new UmpTrackReader(response.body().byteStream(), track, session,
+                report == null ? null : status -> report.protection(track.audio, callId, status));
         requestNumber++;
     }
 

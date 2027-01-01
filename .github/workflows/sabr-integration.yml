@@ -35,6 +35,9 @@ jobs:
           java-version: |
             17
             21
+      - name: Verify the offline and live probe result parser
+        working-directory: NewPipe
+        run: python3 sabr-integration/test_playback_probe.py
       - name: Test isolated player preparation and diagnostic categories
         working-directory: NewPipeExtractor
         run: >-

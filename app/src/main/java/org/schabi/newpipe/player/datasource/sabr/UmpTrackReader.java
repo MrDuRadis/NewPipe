@@ -9,6 +9,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
+import java.util.function.Consumer;
 
 /**
  * Streams one selected track from one UMP response. Only the small metadata
@@ -81,6 +82,7 @@ final class UmpTrackReader {
     private final DataInputStream input;
     private final SabrTrack track;
     private final SabrSession session;
+    private final Consumer<SabrWire.ProtectionStatus> observer;
     private final boolean[] active = new boolean[256];
     private final byte[] scratch = new byte[4096];
     private int current = -1;
@@ -114,6 +116,12 @@ final class UmpTrackReader {
     }
 
     UmpTrackReader(final InputStream source, final SabrTrack track, final SabrSession session) {
+        this(source, track, session, null);
+    }
+
+    UmpTrackReader(final InputStream source, final SabrTrack track, final SabrSession session,
+                   final Consumer<SabrWire.ProtectionStatus> observer) {
+        this.observer = observer;
         this.session = session;
         this.protectionPending = session != null && session.protectionPending();
         this.input = new DataInputStream(source);
@@ -372,6 +380,11 @@ final class UmpTrackReader {
             outcome = Outcome.ATTESTATION_REQUIRED;
             // A retry count is not permission to retry without satisfying the challenge.
             throw new ProtectionException(null, true);
+        }
+        // Only explicit, decoded parts count. The loader records REQUIRED after
+        // closing the shared admission gate, independently of this observer.
+        if (observer != null) {
+            observer.accept(status);
         }
     }
 

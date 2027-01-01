@@ -26,20 +26,33 @@ def install(folder):
 
 
 def verdict(mode, output, exit_code):
-    matches = re.findall(
-        r"^INSTRUMENTATION_STATUS: sabrProbe=(offline|live) ([A-Z0-9_]{1,64}) positionMs=([0-9]{1,9})\s*$",
-        output, re.MULTILINE,
-    )
-    if len(matches) != 1 or matches[0][0] != mode:
+    # Accept a single bounded instrumentation line. A timed playback pass alone
+    # (including the old report format) cannot demonstrate stream confirmation.
+    prefix = "INSTRUMENTATION_STATUS: sabrProbe="
+    lines = [line for line in output.splitlines() if line.startswith(prefix)]
+    if len(lines) != 1:
         return "PROBE_MISSING_VERDICT"
-    _, status, pos = matches[0]
-    if status != "PASS":
-        return f"{mode} {status} positionMs={pos}"
-    if (exit_code or int(pos) < (90000 if mode == "live" else 4000)
-            or not re.search(r"^INSTRUMENTATION_CODE: -1\s*$", output, re.MULTILINE)
-            or not re.search(r"^OK \(1 test\)\s*$", output, re.MULTILINE)):
-        return "PROBE_INCOMPLETE"
-    return f"{mode} PASS positionMs={pos}"
+    state = r"(UNSEEN|PENDING|CONFIRMED|REQUIRED|INVALID)"
+    match = re.fullmatch(
+        r"(offline|live) ([A-Z0-9_]{1,64}) positionMs=([0-9]{1,9}) targetMs=([0-9]{1,9}) "
+        rf"audio={state} video={state}",
+        lines[0][len(prefix):].rstrip(),
+    )
+    if not match or match[1] != mode:
+        return "PROBE_MISSING_VERDICT"
+    _, status, pos, target, audio, video = match.groups()
+    if target not in (("90000", "121000") if mode == "live" else ("4000",)):
+        return "PROBE_INVALID_TARGET"
+    if status == "PASS":
+        if "REQUIRED" in (audio, video):
+            status = "ATTESTATION_REQUIRED"
+        elif audio != "CONFIRMED" or video != "CONFIRMED":
+            status = "PROTECTION_UNCONFIRMED"
+        elif (exit_code or int(pos) < int(target)
+              or not re.search(r"^INSTRUMENTATION_CODE: -1\s*$", output, re.MULTILINE)
+              or not re.search(r"^OK \(1 test\)\s*$", output, re.MULTILINE)):
+            return "PROBE_INCOMPLETE"
+    return f"{mode} {status} positionMs={pos} targetMs={target} audio={audio} video={video}"
 
 
 def main():

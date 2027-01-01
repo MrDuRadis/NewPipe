@@ -449,6 +449,34 @@ only measures configuration and is not expected to fix the cutoff. If
 can obtain an accepted proof. Do not repeatedly retest the same denied
 session or generate new previews without a concrete supported capability.
 
+## Measuring native stream confirmation
+
+Each track summary retains observations from UMP part 58 even if the detailed
+events have rolled out of the log. This is diagnostic only. The reader, request
+body, provider and retry policy keep their existing playback behavior.
+
+| Field | Interpretation |
+| --- | --- |
+| `protectionState` | `UNSEEN` until an explicit status. The fork maps 2 to `PENDING`, 1 to `CONFIRMED`, 3 to `REQUIRED` and malformed or unsupported status to `INVALID`. |
+| `firstPendingCall`, `firstConfirmedCall` | First source-wide call number for each observation in the current track session. Zero means absent. |
+| `pendingToConfirmedCall` | First explicit 2 to 1 transition, including two parts in one response. Zero also occurs for an immediate confirmation. |
+| `confirmedThroughMs` | End of the last clean selected media range observed while confirmed, or -1 without such a range. This cannot establish the status of earlier bytes. |
+
+The [message schema](https://github.com/LuanRT/googlevideo/blob/407a418cf23d2a17fb82d32ca3b04a8bc0521bb0/protos/video_streaming/stream_protection_status.proto)
+only names a status and retry count. It gives no reason for a refusal.
+An omitted part carries forward the last observation within that track
+session. A new request sequence clears old confirmation. Status 3 remains
+terminal for the source. A local block of the sibling loader leaves its own
+observed status intact. No attestation conclusion is inferred from a WebView
+setting, local proof lifetime, HTTP 200 or the amount of media delivered.
+
+The offline transport test supplies the same 125 s of media with either one
+or both tracks confirmed. The simulated probe criterion must distinguish
+these cases. Independent Android playback tests exercise confirmed and
+refused responses on real loaders. Only the live probe measures a service
+response. The positive criterion below is a conservative test of this fork,
+not an assertion that YouTube documents a two-track confirmation protocol.
+
 ## Native attestation: source-level refusal
 
 The public WebView Media Integrity API is scoped to the embedded media
@@ -669,14 +697,23 @@ gh workflow run ci.yml --repo MrDuRadis/NewPipe --ref experiment/sabr-android \
 
 A live dispatch selects only the YouTube job. It uses the app's registered
 provider and WEB resolver, with no account, direct fallback or automatic
-second attempt. A pass requires at least 90 seconds of playback, no return
+second attempt. A pass requires 121 seconds of playback for VODs of 125 s
+or longer, or 90 s for existing 120–124 s fixtures. It requires no return
 to buffering after READY, both tracks selected and new decoded audio and
-video output in the final two seconds. Both modes use standard player startup settings.
+video output in the final two seconds. Each track must explicitly report
+confirmation and commit media reaching the target while confirmed.
+The probe accepts direct confirmation as well as a pending-to-confirmed
+transition. A partial confirmation or an entirely pending session yields
+`PROTECTION_UNCONFIRMED` even with sufficient decoded playback.
+Both modes use standard player startup settings.
 The four-second offline preflight uses a 64×64 surface and 12.288 s of
 local media, below the 15 s pacing target. The separate long playback tests
 cover paced loading. An offline PASS cannot certify YouTube.
 
-Only a categorical result and playback position are exported by the runner.
+The runner exports the verdict, playback and target positions, and the two
+categorical protection states. To test its output validation without a device,
+run `python3 sabr-integration/test_playback_probe.py`.
+
 `EXTRACTION_*` classifies failures before source selection by exception type
 (including DNS, TLS, timeout, HTTP, parsing, verification or availability)
 without inspecting potentially sensitive messages. Parsing and availability

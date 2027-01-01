@@ -793,6 +793,9 @@ public final class SabrDataSourceTest {
             final String report = log.snapshot();
             assertTrue(report.contains("outcome=CONTROL_WAIT"));
             assertEquals(status == 3, failure.isAttestationRequired());
+            assertEquals(status == 3 ? SabrLog.Protection.REQUIRED : SabrLog.Protection.INVALID,
+                    log.protectionReport().audio());
+            assertEquals(-1, log.protectionReport().audioThroughMs());
             assertTrue(report.contains(status == 3 ? "outcome=ATTESTATION_REQUIRED"
                     : "outcome=PROTECTION_UNCONFIRMED"));
             assertTrue(report.contains("PLAYBACK_START(startPolicyPresent=false"));
@@ -1676,6 +1679,9 @@ public final class SabrDataSourceTest {
                 assertEquals(3, script.requests.size());
                 assertEquals(2, audioScript.requests.size());
                 final String report = log.snapshot();
+                assertEquals(SabrLog.Protection.PENDING, log.protectionReport().audio());
+                assertEquals(SabrLog.Protection.REQUIRED, log.protectionReport().video());
+                assertFalse(log.protectionReport().confirmedThrough(60000));
                 assertTrue(report.contains("video POLICY_RESUME_AT_MS 55000"));
                 assertTrue(report.contains("video SUMMARY calls=3 httpErrors=0 callFailures=0"
                         + " waits=1"));
@@ -1740,6 +1746,38 @@ public final class SabrDataSourceTest {
             } finally {
                 loader.close();
             }
+        }
+    }
+
+    @Test
+    public void twoMinutesOfMediaAloneCannotConfirmTheTwoTracks() throws IOException {
+        // Each script supplies the same 125 s. Only the explicit video status changes.
+        for (final boolean confirmVideo : new boolean[]{false, true}) {
+            final var log = new SabrLog(null, false);
+            for (final boolean audio : new boolean[]{true, false}) {
+                final int status = audio || confirmVideo ? 1 : 2;
+                final var script = new Script(
+                        join(bytes(58, 2, 8, 2), initial(3), timedSegment(1, 0, 60875)),
+                        join(bytes(58, 2, 8, status), timedSegment(2, 60875, 29125)),
+                        timedSegment(3, 90000, 35000));
+                final var source = new SabrDataSource(ENDPOINT,
+                        new SabrTrack("v", 42, 0, "", audio, 1, "x"), bytes(5), bytes(6), script);
+                source.attachLog(log);
+                try {
+                    source.open(spec());
+                    assertArrayEquals(bytes(11, 1, 2, 3), drain(source));
+                } finally {
+                    source.close();
+                }
+                assertEquals(3, script.requests.size());
+            }
+            final var report = log.protectionReport();
+            assertEquals(SabrLog.Protection.CONFIRMED, report.audio());
+            assertEquals(125000, report.audioThroughMs());
+            assertEquals(confirmVideo ? 125000 : -1, report.videoThroughMs());
+            assertEquals(confirmVideo, report.confirmedThrough(121000));
+            assertFalse(report.confirmedThrough(125001));
+            assertTrue(log.summary().contains("pendingToConfirmedCall=2"));
         }
     }
 

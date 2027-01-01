@@ -35,6 +35,25 @@ public final class SabrLog {
         POLICY_STALLED, PAUSE_WAIT_MS
     }
 
+    /** Evidence from explicit UMP parts, independent of proof age or HTTP success. */
+    public enum Protection {
+        UNSEEN, PENDING, CONFIRMED, REQUIRED, INVALID
+    }
+
+    // Only clean selected media advances the confirmed ranges for this source.
+    public record ProtectionReport(Protection audio, Protection video,
+                                   long audioThroughMs, long videoThroughMs, int denied403) {
+        public boolean required() {
+            return audio == Protection.REQUIRED || video == Protection.REQUIRED;
+        }
+
+        public boolean confirmedThrough(final long targetMs) {
+            return targetMs > 0 && denied403 == 0
+                    && audio == Protection.CONFIRMED && video == Protection.CONFIRMED
+                    && audioThroughMs >= targetMs && videoThroughMs >= targetMs;
+        }
+    }
+
     enum BodyType {
         UMP, HTML, JSON, TEXT, OTHER, UNKNOWN
     }
@@ -62,6 +81,46 @@ public final class SabrLog {
         private long lastMediaEndMs = -1;
         private int lastMediaCall;
         private UmpTrackReader.Outcome lastOutcome;
+        private int currentCall;
+        private Protection protection = Protection.UNSEEN;
+        private int pendingCall;
+        private int confirmedCall;
+        private int transitionCall;
+        private long confirmedThroughMs = -1;
+
+        void begin(final int call, final long number) {
+            currentCall = call;
+            // Another open or renewal cannot inherit confirmation from an old session.
+            if (number == 0 && protection != Protection.REQUIRED) {
+                protection = Protection.UNSEEN;
+                pendingCall = 0;
+                confirmedCall = 0;
+                transitionCall = 0;
+                confirmedThroughMs = -1;
+            }
+        }
+
+        void observe(final int call, final Protection next) {
+            // A late response cannot confirm a newer loader. Refusal is source-wide.
+            if (protection == Protection.REQUIRED || (call != currentCall
+                    && next != Protection.REQUIRED)) {
+                return;
+            }
+            if (next == Protection.PENDING && pendingCall == 0) {
+                pendingCall = call;
+            }
+            if (next == Protection.CONFIRMED) {
+                if (confirmedCall == 0) {
+                    confirmedCall = call;
+                }
+                if (protection == Protection.PENDING && transitionCall == 0) {
+                    transitionCall = call;
+                }
+            } else {
+                confirmedThroughMs = -1;
+            }
+            protection = next;
+        }
 
         void appendTo(final StringBuilder result, final boolean audio) {
             if (calls > 0) {
@@ -78,7 +137,12 @@ public final class SabrLog {
                         .append(" aheadMs=").append(lastAheadMs)
                         .append(" bodyFailures=").append(bodyFailures)
                         .append(" lastBodyFailure=").append(lastBodyFailure == null
-                                ? "NONE" : lastBodyFailure);
+                                ? "NONE" : lastBodyFailure)
+                        .append(" protectionState=").append(protection)
+                        .append(" firstPendingCall=").append(pendingCall)
+                        .append(" firstConfirmedCall=").append(confirmedCall)
+                        .append(" pendingToConfirmedCall=").append(transitionCall)
+                        .append(" confirmedThroughMs=").append(confirmedThroughMs);
             }
         }
     }
@@ -356,6 +420,7 @@ public final class SabrLog {
                               @Nullable final SabrTrackBuffers.Snapshot peer) {
         requests++;
         final TrackStats summary = stats(audio);
+        summary.begin(requests, number);
         summary.calls++;
         summary.itag = itag;
         summary.lastRequestMs = playerTimeMs;
@@ -385,8 +450,23 @@ public final class SabrLog {
                 + trace.connectionInfo() + " call=" + call);
     }
 
+    synchronized void protection(final boolean audio, final int call,
+                                 final SabrWire.ProtectionStatus status) {
+        stats(audio).observe(call, switch (status) {
+            case PENDING -> Protection.PENDING;
+            case CONFIRMED -> Protection.CONFIRMED;
+            case REQUIRED -> Protection.REQUIRED;
+        });
+    }
+
+    public synchronized ProtectionReport protectionReport() {
+        return new ProtectionReport(audioStats.protection, videoStats.protection,
+                audioStats.confirmedThroughMs, videoStats.confirmedThroughMs, denials);
+    }
+
     synchronized void attestationRequired(final boolean audio, final long number,
                                           final SabrSession session, final int call) {
+        stats(audio).observe(call, Protection.REQUIRED);
         final String detail = label(audio) + "ATTESTATION_REQUIRED rn=" + number
                 + " requestPositionMs=" + session.requestPositionMs()
                 + " endMs=" + session.endMs() + " lastSegment=" + session.lastSegment()
@@ -409,6 +489,8 @@ public final class SabrLog {
         }
         if (reader.outcome() == UmpTrackReader.Outcome.ATTESTATION_REQUIRED) {
             terminalProof = proof(diagnostics);
+        } else if (reader.outcome() == UmpTrackReader.Outcome.PROTECTION_UNCONFIRMED) {
+            summary.observe(call, Protection.INVALID);
         }
         if (reader.outcome() == UmpTrackReader.Outcome.POLICY_WAIT
                 || reader.outcome() == UmpTrackReader.Outcome.CONTROL_WAIT
@@ -425,6 +507,9 @@ public final class SabrLog {
         final TrackStats summary = stats(audio);
         summary.lastMediaEndMs = session.endMs();
         summary.lastMediaCall = call;
+        if (call == summary.currentCall && summary.protection == Protection.CONFIRMED) {
+            summary.confirmedThroughMs = session.endMs();
+        }
         add(label(audio) + "RANGE call=" + call + " endMs=" + session.endMs()
                 + " lastSegment=" + session.lastSegment());
     }

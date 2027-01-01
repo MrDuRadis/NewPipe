@@ -386,14 +386,18 @@ public final class SabrMp4Test {
                 new byte[]{1}, new byte[]{2}, client, () -> 99000L);
     }
 
-    /** @return an audio/video source with local responses for the offline probe */
-    public static MediaSource offlineProbeSource() throws IOException {
+    // Give the short offline probe the same observation path as the live probe.
+    public static MediaSource offlineProbeSource(final SabrLog log) throws IOException {
         // Keep the entire fixture below the 15 s pacing target. The separate
         // long playback test exercises paced requests across that boundary.
         final int batches = 3;
-        return SabrMediaSource.create(batches * BATCH_MS,
-                continuousTrack(true, batches, new AtomicInteger(), new AtomicLong(), false),
-                continuousTrack(false, batches, new AtomicInteger(), new AtomicLong(), false));
+        final var audio = continuousTrack(true, batches, new AtomicInteger(),
+                new AtomicLong(), false);
+        final var video = continuousTrack(false, batches, new AtomicInteger(),
+                new AtomicLong(), false);
+        audio.attachLog(log);
+        video.attachLog(log);
+        return SabrMediaSource.create(batches * BATCH_MS, audio, video);
     }
 
     @Test
@@ -486,6 +490,10 @@ public final class SabrMp4Test {
                 assertEquals(VIDEO_GAP + 2, videoCalls.get());
                 assertEquals(AUDIO_GAP + 1, audioCalls.get());
                 final String events = log.snapshot();
+                final var evidence = log.protectionReport();
+                assertEquals(SabrLog.Protection.REQUIRED, evidence.video());
+                assertEquals(SabrLog.Protection.PENDING, evidence.audio());
+                assertTrue(evidence.required());
                 assertTrue(events.contains("video ATTESTATION_REQUIRED rn=" + (VIDEO_GAP + 1)));
                 assertTrue(events.contains("audio POLICY_RESUME_AT_MS "
                         + (AUDIO_GAP * BATCH_MS - 5000)));
@@ -499,6 +507,7 @@ public final class SabrMp4Test {
             assertEquals(1, selected.get());
             assertEquals(0, stalls.get());
             assertTrue("Unexpected end at " + endMs, endMs.get() >= DURATION_MS - 128);
+            assertTrue(log.protectionReport().confirmedThrough(90000));
             assertEquals(BATCHES + 1, audioCalls.get());
             assertEquals(BATCHES + 1, videoCalls.get());
             // The final request is due with about 15 s left in the existing buffer.

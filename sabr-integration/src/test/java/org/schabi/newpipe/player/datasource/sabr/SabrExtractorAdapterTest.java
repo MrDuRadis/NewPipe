@@ -88,7 +88,10 @@ public final class SabrExtractorAdapterTest {
                                 StandardCharsets.UTF_8);
                         assertTrue(data.contains("\"signatureTimestamp\":21003"));
                         assertTrue(data.contains("watch?v=" + VIDEO));
-                        // These are synthetic inputs, deliberately distinct.
+                        // These are synthetic inputs, deliberately distinct. The WEB proof
+                        // and visitor must belong to the same provider result.
+                        assertTrue(data.contains("\"visitorData\":\"fixture-visitor\""));
+                        assertTrue(!data.contains("synthetic-visitor-data"));
                         assertTrue(data.contains("\"poToken\":\"fixture-player\""));
                         assertTrue(!data.contains("-g=="));
                     }
@@ -318,6 +321,10 @@ public final class SabrExtractorAdapterTest {
         assertTrue(report.contains("outcome=CONTROL_WAIT"));
         assertTrue(report.contains("outcome=COMPLETE_PENDING"));
         assertTrue(report.contains("outcome=ATTESTATION_REQUIRED"));
+        assertTrue(log.protectionReport().required());
+        assertEquals(SabrLog.Protection.REQUIRED, log.protectionReport().audio());
+        assertEquals(SabrLog.Protection.UNSEEN, log.protectionReport().video());
+        assertTrue(report.contains("firstPendingCall=2 firstConfirmedCall=0"));
         assertTrue(report.lines().anyMatch(line -> line.contains("outcome=ATTESTATION_REQUIRED")
                 && line.contains("proofOrigin=FRESH") && line.contains("proofAgeMs=")
                 && line.contains("proofLocalRemainingMs=")

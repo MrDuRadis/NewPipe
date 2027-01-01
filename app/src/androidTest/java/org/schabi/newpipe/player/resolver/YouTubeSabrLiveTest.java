@@ -62,6 +62,7 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
     private ExoPlayer player;
     private SabrLog log;
     private long positionMs;
+    private long targetMs = 4000;
     private int priorAudio = -1;
     private int priorFrames;
     private boolean started;
@@ -83,9 +84,16 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
         final boolean previous = prefs.getBoolean(key, false);
         try {
             prefs.edit().putBoolean(key, true).apply();
-            final MediaSource source = live ? resolve(id) : SabrMp4Test.offlineProbeSource();
+            final MediaSource source;
+            if (live) {
+                targetMs = 90000;
+                source = resolve(id);
+            } else {
+                log = new SabrLog(null, false);
+                source = SabrMp4Test.offlineProbeSource(log);
+            }
             if (source != null) {
-                play(source, live ? 90000 : 4000);
+                play(source, live);
             }
         } catch (final Exception error) {
             // Do not export URLs, identifiers, exception text or response bodies.
@@ -100,8 +108,25 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
         if (result == null) {
             result = "NO_RESULT";
         }
+        // Recheck after release. A terminal response can arrive while the final
+        // samples are being rendered, even if the player has not errored yet.
+        final var evidence = log == null ? null : log.protectionReport();
+        if (evidence != null && evidence.required()) {
+            result = "ATTESTATION_REQUIRED";
+        } else if ("PASS".equals(result)) {
+            if (log == null || !log.enabled() || log.fallback() != 0) {
+                result = "NO_SABR";
+            } else if (evidence.denied403() > 0) {
+                result = "HTTP_403";
+            } else if (!evidence.confirmedThrough(targetMs)) {
+                result = "PROTECTION_UNCONFIRMED";
+            }
+        }
         final Bundle report = new Bundle();
-        report.putString("sabrProbe", mode + " " + result + " positionMs=" + positionMs);
+        report.putString("sabrProbe", mode + " " + result + " positionMs=" + positionMs
+                + " targetMs=" + targetMs
+                + " audio=" + (evidence == null ? "UNSEEN" : evidence.audio())
+                + " video=" + (evidence == null ? "UNSEEN" : evidence.video()));
         instrumentation.sendStatus(2, report);
         if (!"PASS".equals(result)) {
             throw new AssertionError("SABR probe " + result);
@@ -179,6 +204,10 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
             result = "INVALID_FIXTURE";
             return null;
         }
+        // Preserve the short fixture contract and exercise two minutes when possible.
+        if (info.getDuration() >= 125) {
+            targetMs = 121000;
+        }
         final var choice = SabrPlayback.resolve(context, info, null,
                 new VideoPlaybackResolver.QualityResolver() {
                     @Override
@@ -202,13 +231,13 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
         return choice.source;
     }
 
-    private void play(final MediaSource source, final long targetMs) {
+    private void play(final MediaSource source, final boolean live) {
         final long deadline = SystemClock.elapsedRealtime() + targetMs + 60000;
         // A real decoder output surface, drained without copying or storing any frames.
         final HandlerThread drain = new HandlerThread("SabrFrameDrain");
         drain.start();
-        final int width = log == null ? 64 : 640;
-        final int height = log == null ? 64 : 360;
+        final int width = live ? 640 : 64;
+        final int height = live ? 360 : 64;
         try (ImageReader sink = ImageReader.newInstance(width, height, ImageFormat.PRIVATE, 4)) {
             sink.setOnImageAvailableListener(reader -> {
                 try (var image = reader.acquireLatestImage()) {
@@ -229,7 +258,7 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
                 });
                 while (result == null && SystemClock.elapsedRealtime() < deadline) {
                     SystemClock.sleep(250);
-                    instrumentation.runOnMainSync(() -> sample(targetMs));
+                    instrumentation.runOnMainSync(this::sample);
                 }
             } finally {
                 instrumentation.runOnMainSync(() -> {
@@ -254,18 +283,18 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
         }
     }
 
-    private void sample(final long targetMs) {
+    private void sample() {
         positionMs = player.getCurrentPosition();
         if (result != null) {
             return;
         }
         if (log != null) {
-            final String events = log.snapshot();
+            final var evidence = log.protectionReport();
             if (log.fallback() != 0) {
                 result = "DIRECT_FALLBACK";
-            } else if (events.contains("outcome=ATTESTATION_REQUIRED")) {
+            } else if (evidence.required()) {
                 result = "ATTESTATION_REQUIRED";
-            } else if (events.contains(" HTTP 403 ")) {
+            } else if (evidence.denied403() > 0) {
                 result = "HTTP_403";
             }
         }

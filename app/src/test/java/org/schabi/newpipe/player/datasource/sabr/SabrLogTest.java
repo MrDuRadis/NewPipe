@@ -44,6 +44,40 @@ public final class SabrLogTest {
     }
 
     @Test
+    public void observesOnlyExplicitStatusesAndForgetsConfirmationOnReopen() {
+        final var log = new SabrLog(null, false);
+        final int first = log.request(false, 0, 136, 0, 0, 0, 0, null, null);
+        assertEquals(SabrLog.Protection.UNSEEN, log.protectionReport().video());
+        log.protection(false, first, SabrWire.ProtectionStatus.PENDING);
+        log.protection(false, first, SabrWire.ProtectionStatus.CONFIRMED);
+        assertEquals(SabrLog.Protection.CONFIRMED, log.protectionReport().video());
+        assertEquals(-1, log.protectionReport().videoThroughMs());
+        for (int i = 0; i < 250; i++) {
+            log.player(SabrLog.Event.READY, i, 3);
+        }
+        assertTrue(log.summary().contains("firstPendingCall=1 firstConfirmedCall=1"
+                + " pendingToConfirmedCall=1"));
+        final int second = log.request(false, 0, 136, 30000, 0, 30000, 0, null, null);
+        log.protection(false, first, SabrWire.ProtectionStatus.CONFIRMED);
+        assertEquals(SabrLog.Protection.UNSEEN, log.protectionReport().video());
+        assertTrue(log.summary().contains("firstConfirmedCall=0 pendingToConfirmedCall=0"));
+        log.protection(false, second, SabrWire.ProtectionStatus.PENDING);
+        assertEquals(SabrLog.Protection.PENDING, log.protectionReport().video());
+    }
+
+    @Test
+    public void aLateRefusalDominatesSubsequentObservations() {
+        final var log = new SabrLog(null, false);
+        final int first = log.request(false, 0, 136, 0, 0, 0, 0, null, null);
+        final int next = log.request(false, 0, 136, 30000, 0, 30000, 0, null, null);
+        log.protection(false, first, SabrWire.ProtectionStatus.REQUIRED);
+        log.protection(false, next, SabrWire.ProtectionStatus.CONFIRMED);
+        assertTrue(log.protectionReport().required());
+        assertEquals(SabrLog.Protection.UNSEEN, log.protectionReport().audio());
+        assertFalse(log.protectionReport().confirmedThrough(1));
+    }
+
+    @Test
     public void distinguishesPlaybackProgressFromSeeksAndUnavailableCounters() {
         final var log = new SabrLog(null, false);
         assertTrue(log.sampleDue());
