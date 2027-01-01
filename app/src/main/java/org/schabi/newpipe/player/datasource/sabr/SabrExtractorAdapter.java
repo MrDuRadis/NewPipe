@@ -191,6 +191,7 @@ public final class SabrExtractorAdapter {
         final SabrDataSource source = testCalls == null
                 ? new SabrDataSource(uri.getUri(), track, config, token)
                 : new SabrDataSource(uri.getUri(), track, config, token, testCalls);
+        source.attachDeliveryHeaders(http.getHttpHeaders());
         source.attachProofDiagnostics(data.getProofDiagnostics());
         return source;
     }

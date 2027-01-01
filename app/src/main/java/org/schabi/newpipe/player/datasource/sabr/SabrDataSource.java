@@ -28,6 +28,7 @@ import java.net.UnknownServiceException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
@@ -37,6 +38,7 @@ import javax.net.ssl.SSLException;
 import okhttp3.Call;
 import okhttp3.ConnectionPool;
 import okhttp3.EventListener;
+import okhttp3.Headers;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -72,6 +74,7 @@ public final class SabrDataSource extends BaseDataSource {
     private final Call.Factory calls;
     @Nullable private OkHttpClient trackClient;
     private final HttpUrl endpoint;
+    private Headers deliveryHeaders = new Headers.Builder().build();
     private final byte[] config;
     private final byte[] token;
     private final long durationMs;
@@ -153,10 +156,17 @@ public final class SabrDataSource extends BaseDataSource {
         calls = template.calls;
         track = template.track;
         endpoint = template.endpoint;
+        deliveryHeaders = template.deliveryHeaders;
         expirySeconds = template.expirySeconds;
         nowMs = template.nowMs;
         config = template.config;
         token = template.token;
+    }
+
+    // Only the extractor can supply the WEB delivery pair. Never copy caller headers
+    // or retain a reference to the manifest map in a playback loader.
+    void attachDeliveryHeaders(final Map<String, List<String>> headers) {
+        deliveryHeaders = SabrDeliveryHeaders.select(headers);
     }
 
     void attachLog(@Nullable final SabrLog itemLog) {
@@ -218,6 +228,7 @@ public final class SabrDataSource extends BaseDataSource {
         return track.audio && !video.track.audio && track.videoId.equals(video.track.videoId)
                 && track.clientId == video.track.clientId
                 && track.clientVersion.equals(video.track.clientVersion)
+                && deliveryHeaders.equals(video.deliveryHeaders)
                 && endpoint.equals(video.endpoint) && Arrays.equals(config, video.config)
                 && Arrays.equals(token, video.token);
     }
@@ -457,6 +468,7 @@ public final class SabrDataSource extends BaseDataSource {
         final Request request = new Request.Builder()
                 .tag(SabrCallTrace.class, trace)
                 .url(url)
+                .headers(active.deliveryHeaders)
                 .header("Accept", UMP)
                 .header("Accept-Encoding", "identity")
                 .post(new SessionBody(SabrWire.request(track, active.config, active.token,

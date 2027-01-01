@@ -6,6 +6,7 @@ package org.schabi.newpipe.player.datasource.sabr;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -258,6 +259,12 @@ public final class SabrExtractorAdapterTest {
         final List<byte[]> bodies = new ArrayList<>();
         final SabrDataSource source = SabrExtractorAdapter.create(VIDEO, stream, audio(stream),
                 request -> {
+                    assertEquals(List.of("https://www.youtube.com"), request.headers("Origin"));
+                    assertEquals(List.of("https://www.youtube.com"), request.headers("Referer"));
+                    assertEquals("application/vnd.yt-ump", request.header("Accept"));
+                    assertEquals("identity", request.header("Accept-Encoding"));
+                    assertNull(request.header("Cookie"));
+                    assertNull(request.header("Authorization"));
                     final int index = bodies.size();
                     if (index >= responses.length) {
                         throw new AssertionError("Unexpected POST after attestation requirement");

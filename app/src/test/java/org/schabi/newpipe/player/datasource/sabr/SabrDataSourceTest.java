@@ -43,6 +43,7 @@ import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -585,11 +586,21 @@ public final class SabrDataSourceTest {
                 join(bytes(58, 2, 8, 1), segment(2, 10, 13)),
                 join(initial(1), segment(1, 0, 14)));
         final var log = new SabrLog(null, true);
-        final var source = source(script);
+        final String web = "https://www.youtube.com";
+        final var template = source(script);
+        template.attachDeliveryHeaders(Map.of("Origin", List.of(web), "Referer", List.of(web),
+                "Cookie", List.of("private"), "Authorization", List.of("secret")));
+        final var source = template.forPlayback(120000);
         source.attachLog(log);
         source.open(spec());
         assertArrayEquals(bytes(11, 12, 13), drain(source));
         assertEquals(4, script.requests.size());
+        for (final var request : script.requests) {
+            assertEquals(List.of(web), request.headers("Origin"));
+            assertEquals(List.of(web), request.headers("Referer"));
+            assertNull(request.header("Cookie"));
+            assertNull(request.header("Authorization"));
+        }
         assertEquals(ENDPOINT + "&rn=1", script.requests.get(1).url().toString());
         assertEquals(next + "&rn=2", script.requests.get(2).url().toString());
         assertEquals(next + "&rn=3", script.requests.get(3).url().toString());

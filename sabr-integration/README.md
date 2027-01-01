@@ -261,6 +261,27 @@ still outstanding. Keep WEB SABR experimental until long playback under
 confirmed protection is validated.
 
 
+## WEB delivery headers
+
+The WEB extractor attaches origin and referrer metadata to the SABR
+`HttpDeliverySource`. The Android adapter used to drop this pair when
+translating the manifest to an OkHttp request. This is separate from the
+watch-page referrer on the initial player request.
+
+Only the extractor's two single-valued public WEB root headers are eligible.
+An incomplete, duplicated or non-root pair is omitted. No caller headers,
+authorization values, cookies or watch URLs are copied. The pair stays with
+the manifest across loader creation and validated UMP redirects. The active
+source supplies its own pair after renewal. HTTP redirects stay disabled.
+`webDeliveryHeaders=true` records that OkHttp finished sending headers with
+both names present. It contains no header values and says nothing about
+server acceptance.
+
+The offline extractor and transport test checks the pair on all three
+requests, the unchanged proof bytes and a terminal status 3. This corrects
+an adapter discrepancy. It does not provide a new attestation mechanism.
+The effect on the b58a1 one-minute boundary is unknown.
+
 ## Proof propagation regression
 
 The cross-fork test now uses deliberately distinct synthetic player and
