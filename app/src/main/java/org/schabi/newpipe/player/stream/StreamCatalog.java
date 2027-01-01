@@ -38,7 +38,11 @@ public final class StreamCatalog {
         return direct(info.getStreams());
     }
 
-    /** Only ordinary GET sources may be handed to external players or download code. */
+    /**
+     * Only ordinary GET sources may be handed to external players or download code.
+     * @param streams typed streams from one extraction
+     * @return ordinary streams grouped for the app
+     */
     public static StreamCatalog direct(
             final List<org.schabi.newpipe.extractor.stream.interfaces.Stream> streams) {
         final StreamCatalog result = new StreamCatalog();
@@ -98,7 +102,11 @@ public final class StreamCatalog {
         return result;
     }
 
-    /** A separate selection prevents combining audio and video from different sessions. */
+    /**
+     * A separate selection prevents combining audio and video from different sessions.
+     * @param info metadata and streams for a single item
+     * @return eligible tracks from at most one WEB session
+     */
     public static StreamCatalog web(final StreamInfo info) {
         final StreamCatalog result = new StreamCatalog();
         if (info.getStreamType() != StreamType.VIDEO_STREAM) {
@@ -142,8 +150,7 @@ public final class StreamCatalog {
         final Integer rate = track.getAverageBitrate();
         final int kbps = rate == null ? AudioStream.UNKNOWN_BITRATE
                 : rate >= 1000 ? rate / 1000 : rate;
-        audio.add(new AudioStream(track.getId(), url, format, kbps, key, locale,
-                track.getTrackType(), method, track));
+        audio.add(new AudioStream(url, format, kbps, key, method, track));
     }
 
     private void addVideo(final BaseVideoStream track, final String url,
@@ -177,11 +184,31 @@ public final class StreamCatalog {
         }
     }
 
-    public List<AudioStream> getAudioStreams() { return audio; }
-    public List<VideoStream> getVideoStreams() { return video; }
-    public List<VideoStream> getVideoOnlyStreams() { return videoOnly; }
-    public List<SubtitlesStream> getSubtitles() { return captions; }
-    public String getDashMpdUrl() { return dash; }
-    public String getHlsUrl() { return hls; }
-    public YoutubeSabrStream getManifest() { return manifest; }
+    public List<AudioStream> getAudioStreams() {
+        return audio;
+    }
+
+    public List<VideoStream> getVideoStreams() {
+        return video;
+    }
+
+    public List<VideoStream> getVideoOnlyStreams() {
+        return videoOnly;
+    }
+
+    public List<SubtitlesStream> getSubtitles() {
+        return captions;
+    }
+
+    public String getDashMpdUrl() {
+        return dash;
+    }
+
+    public String getHlsUrl() {
+        return hls;
+    }
+
+    public YoutubeSabrStream getManifest() {
+        return manifest;
+    }
 }

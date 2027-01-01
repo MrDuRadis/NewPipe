@@ -25,14 +25,37 @@ public abstract class Stream implements Serializable {
         this.track = track;
     }
 
-    public String getId() { return id; }
-    public String getContent() { return url; }
-    public MediaFormat getFormat() { return format; }
-    public int getFormatId() { return format == null ? -1 : format.id; }
-    public DeliveryMethod getDeliveryMethod() { return method; }
-    public boolean isUrl() { return method != DeliveryMethod.SABR; }
-    public String getManifestUrl() { return null; }
-    public BaseStream getTrack() { return track; }
+    public String getId() {
+        return id;
+    }
+
+    public String getContent() {
+        return url;
+    }
+
+    public MediaFormat getFormat() {
+        return format;
+    }
+
+    public int getFormatId() {
+        return format == null ? -1 : format.id;
+    }
+
+    public DeliveryMethod getDeliveryMethod() {
+        return method;
+    }
+
+    public boolean isUrl() {
+        return method != DeliveryMethod.SABR;
+    }
+
+    public String getManifestUrl() {
+        return null;
+    }
+
+    public BaseStream getTrack() {
+        return track;
+    }
 
     public YoutubeBaseDemuxedStream youtubeTrack() {
         return track instanceof YoutubeBaseDemuxedStream yt ? yt : null;

@@ -444,7 +444,7 @@ public class ListHelperTest {
                                                    @Nullable final MediaFormat mediaFormat,
                                                    final int averageBitrate) {
         return new AudioStream(id, "", mediaFormat, averageBitrate,
-                null, null, null, DeliveryMethod.PROGRESSIVE_HTTP, null);
+                null, null, null);
     }
 
     private static AudioStream generateAudioTrack(
@@ -453,7 +453,7 @@ public class ListHelperTest {
             @Nullable final Locale locale,
             @Nullable final AudioTrackType trackType) {
         return new AudioStream(id, "", MediaFormat.M4A, 128,
-                trackId, locale, trackType, DeliveryMethod.PROGRESSIVE_HTTP, null);
+                trackId, locale, trackType);
     }
 
     @NonNull

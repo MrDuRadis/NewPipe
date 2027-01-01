@@ -83,11 +83,12 @@ public class VideoPlaybackResolver implements PlaybackResolver {
         }
 
         // Create video stream source
+        final StreamCatalog direct = StreamCatalog.direct(info);
         final List<VideoStream> videoStreamsList = ListHelper.getSortedStreamVideosList(context,
-                getPlayableStreams(StreamCatalog.direct(info).getVideoStreams(), info.getServiceId()),
-                getPlayableStreams(StreamCatalog.direct(info).getVideoOnlyStreams(), info.getServiceId()), false, true);
+                getPlayableStreams(direct.getVideoStreams(), info.getServiceId()),
+                getPlayableStreams(direct.getVideoOnlyStreams(), info.getServiceId()), false, true);
         final List<AudioStream> audioStreamsList =
-                getFilteredAudioStreams(context, StreamCatalog.direct(info).getAudioStreams());
+                getFilteredAudioStreams(context, direct.getAudioStreams());
 
         final int videoIndex;
         if (videoStreamsList.isEmpty()) {

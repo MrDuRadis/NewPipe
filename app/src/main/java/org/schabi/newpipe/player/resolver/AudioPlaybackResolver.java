@@ -59,8 +59,9 @@ public class AudioPlaybackResolver implements PlaybackResolver {
             return web;
         }
 
+        final StreamCatalog direct = StreamCatalog.direct(info);
         final List<AudioStream> audioStreams =
-                getFilteredAudioStreams(context, StreamCatalog.direct(info).getAudioStreams());
+                getFilteredAudioStreams(context, direct.getAudioStreams());
         final Stream stream;
         final MediaItemTag tag;
 
@@ -71,7 +72,7 @@ public class AudioPlaybackResolver implements PlaybackResolver {
             tag = StreamInfoTag.of(info, audioStreams, audioIndex);
         } else {
             final List<VideoStream> videoStreams =
-                    getPlayableStreams(StreamCatalog.direct(info).getVideoStreams(), info.getServiceId());
+                    getPlayableStreams(direct.getVideoStreams(), info.getServiceId());
             if (!videoStreams.isEmpty()) {
                 final int index = ListHelper.getDefaultResolutionIndex(context, videoStreams);
                 stream = getStreamForIndex(index, videoStreams);

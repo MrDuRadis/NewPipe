@@ -435,11 +435,12 @@ public class MediaSourceManager {
                                         })
                         )
                         .orElseGet(() -> {
+                            final StreamCatalog direct = StreamCatalog.direct(streamInfo);
                             final String message = "Unable to resolve source from stream info. "
                                     + "URL: " + stream.getUrl()
-                                    + ", audio count: " + StreamCatalog.direct(streamInfo).getAudioStreams().size()
-                                    + ", video count: " + StreamCatalog.direct(streamInfo).getVideoOnlyStreams().size()
-                                    + ", " + StreamCatalog.direct(streamInfo).getVideoStreams().size();
+                                    + ", audio count: " + direct.getAudioStreams().size()
+                                    + ", video count: " + direct.getVideoOnlyStreams().size()
+                                    + ", " + direct.getVideoStreams().size();
                             return FailedMediaSource.of(stream,
                                     new MediaSourceResolutionException(message));
                         })

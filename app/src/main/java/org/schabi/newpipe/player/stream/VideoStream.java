@@ -17,6 +17,11 @@ public final class VideoStream extends Stream {
         this.videoOnly = videoOnly;
     }
 
-    public String getResolution() { return resolution; }
-    public boolean isVideoOnly() { return videoOnly; }
+    public String getResolution() {
+        return resolution;
+    }
+
+    public boolean isVideoOnly() {
+        return videoOnly;
+    }
 }
