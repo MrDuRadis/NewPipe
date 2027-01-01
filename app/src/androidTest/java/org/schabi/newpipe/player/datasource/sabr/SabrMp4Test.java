@@ -236,6 +236,7 @@ public final class SabrMp4Test {
     private static final int FRAGMENTS = 32;
     private static final int BATCH_MS = FRAGMENTS * 128;
     private static final int BATCHES = 17;
+    private static final int POLICY_REQUEST = 15; // 61.44 s buffered in the long fixture.
     private static final int DURATION_MS = BATCHES * BATCH_MS;
 
     // Repeat the first self-contained fragment with consecutive mfhd sequence
@@ -254,12 +255,13 @@ public final class SabrMp4Test {
         assertEquals(1, boxes.get(68));
 
         final OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
-            final int index = calls.getAndIncrement();
+            final int request = calls.getAndIncrement();
+            final int index = request > POLICY_REQUEST ? request - 1 : request;
             final String expectedHost = audio || index == 0
                     ? "fixture.googlevideo.com" : "video.googlevideo.com";
             final var url = chain.request().url();
             if (index >= batches || !expectedHost.equals(url.host())
-                    || !Integer.toString(index).equals(url.queryParameter("rn"))) {
+                    || !Integer.toString(request).equals(url.queryParameter("rn"))) {
                 throw new IOException("Unexpected continuous fixture request");
             }
             final Buffer body = new Buffer();
@@ -272,10 +274,27 @@ public final class SabrMp4Test {
             if (state.readTag() != 224) {
                 throw new IOException("Missing playhead");
             }
-            lastPlayhead.set(state.readInt64());
+            final long positionMs = state.readInt64();
+            final long previousMs = lastPlayhead.getAndSet(positionMs);
+            if (request == POLICY_REQUEST + 1 && positionMs < previousMs + 2000) {
+                throw new IOException("Policy request without playback progress");
+            }
 
             final Buffer output = new Buffer();
-            // The synthetic service supplies a confirmed stream with 15 s targets.
+            if (request == POLICY_REQUEST) {
+                // b53a1: audio has only controls and video contains another itag.
+                write(output, 47, 0, 58, 2, 8, 2, 52, 0, 53, 0,
+                        35, 13, 8, 152, 117, 16, 152, 117, 24, 224, 212, 3, 58, 1, 56);
+                if (!audio) {
+                    write(output, 20, 8, 8, 3, 18, 1, 'v', 24, 251, 1,
+                            21, 2, 3, 99, 22, 1, 3);
+                }
+                return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                        .code(200).message("policy")
+                        .body(ResponseBody.create(output.readByteArray(),
+                                MediaType.get("application/vnd.yt-ump"))).build();
+            }
+            // All media responses confirm the stream with 15 s targets.
             write(output, 58, 2, 8, 1, 35, 10, 8, 152, 117, 16, 152, 117, 24, 224, 212, 3);
             if (index == 0) {
                 if (!audio) {
@@ -387,8 +406,8 @@ public final class SabrMp4Test {
             assertEquals(1, selected.get());
             assertEquals(0, stalls.get());
             assertTrue("Unexpected end at " + endMs, endMs.get() >= DURATION_MS - 128);
-            assertEquals(BATCHES, audioCalls.get());
-            assertEquals(BATCHES, videoCalls.get());
+            assertEquals(BATCHES + 1, audioCalls.get());
+            assertEquals(BATCHES + 1, videoCalls.get());
             // The final request is due with about 15 s left in the existing buffer.
             for (final long time : new long[]{audioPosition.get(), videoPosition.get()}) {
                 assertTrue("Unexpected position at last request " + time,

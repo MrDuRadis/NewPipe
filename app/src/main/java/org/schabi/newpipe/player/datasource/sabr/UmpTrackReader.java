@@ -47,7 +47,7 @@ final class UmpTrackReader {
         OPEN, COMPLETE, CONTROL_WAIT, CONTROL_ERROR, EMPTY, NO_SELECTED_HEADER,
         MISSING_END, TRUNCATED, INTERRUPTED_IO, IO_ERROR, PROTECTION_UNCONFIRMED,
         COMPLETE_PENDING, PROTECTION_PENDING_WAIT, PROTECTION_PENDING_NO_COMPLETE_MEDIA,
-        ATTESTATION_REQUIRED, REDIRECT, REDIRECT_REJECTED
+        ATTESTATION_REQUIRED, REDIRECT, REDIRECT_REJECTED, POLICY_WAIT
     }
 
     /** Clean response boundary reached without a complete selected segment. */
@@ -96,6 +96,7 @@ final class UmpTrackReader {
     private String redirect;
     private boolean playbackStartPolicy;
     private boolean protectionPending;
+    private int protectionParts;
     private Outcome outcome = Outcome.OPEN;
     private long declaredPayloadBytes;
     private long mediaBytes;
@@ -169,10 +170,8 @@ final class UmpTrackReader {
                 }
                 // A route changes the next request, not the contents of this response.
                 // Require MEDIA_END even for interleaved tracks we did not select.
-                for (final boolean open : active) {
-                    if (open) {
-                        throw rejectRedirect(RedirectRejection.INCOMPLETE_TRACK);
-                    }
+                if (hasOpenTrack()) {
+                    throw rejectRedirect(RedirectRejection.INCOMPLETE_TRACK);
                 }
                 outcome = Outcome.REDIRECT;
                 ended = true;
@@ -192,6 +191,14 @@ final class UmpTrackReader {
                 }
                 outcome = protectionPending ? Outcome.PROTECTION_PENDING_WAIT
                         : Outcome.CONTROL_WAIT;
+                ended = true;
+                return;
+            }
+            // A complete response may contain only other itags. Do not treat those
+            // bytes as selected media or advance the committed buffered range.
+            if (session != null && selectedHeaders == 0 && !unknownPart && !hasOpenTrack()
+                    && protectionParts == 1 && protectionPending && session.planPolicyWait()) {
+                outcome = Outcome.POLICY_WAIT;
                 ended = true;
                 return;
             }
@@ -318,6 +325,15 @@ final class UmpTrackReader {
         }
     }
 
+    private boolean hasOpenTrack() {
+        for (final boolean open : active) {
+            if (open) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     String redirect() {
         return outcome == Outcome.REDIRECT ? redirect : null;
     }
@@ -329,6 +345,7 @@ final class UmpTrackReader {
     }
 
     private void readProtection(final int length) throws IOException {
+        protectionParts++;
         protection = "58:INVALID_METADATA";
         final SabrWire.ProtectionStatus status;
         try {

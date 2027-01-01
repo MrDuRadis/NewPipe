@@ -428,6 +428,10 @@ public final class SabrDataSource extends BaseDataSource {
                 .build();
         final long playerTimeMs = session.playerTimeMs(
                 playhead == null ? -1 : playhead.getAsLong());
+        if (!session.policyWaitReady(playerTimeMs)) {
+            record(SabrLog.Event.POLICY_STALLED, playerTimeMs);
+            throw new ProtectionFailure(new IOException("No SABR playback progress"));
+        }
         final SabrCallTrace trace = new SabrCallTrace();
         final Request request = new Request.Builder()
                 .tag(SabrCallTrace.class, trace)
@@ -462,7 +466,7 @@ public final class SabrDataSource extends BaseDataSource {
             record(SabrLog.Event.BAD_TYPE, requestNumber);
             throw new IOException("Unexpected SABR response type");
         }
-        session.beginResponse();
+        session.beginResponse(playhead == null ? -1 : playerTimeMs);
         reader = new UmpTrackReader(response.body().byteStream(), track, session);
         requestNumber++;
     }
@@ -582,7 +586,7 @@ public final class SabrDataSource extends BaseDataSource {
         }
         try {
             cancelled.await(session.delayMs(), TimeUnit.MILLISECONDS);
-            // Pace only completed media. The response is closed and no network call
+            // Pace completed media and bounded policy waits. No network call
             // or lock is held while playback catches up. Always honor explicit backoff.
             if (playhead != null) {
                 final long started = System.nanoTime();
