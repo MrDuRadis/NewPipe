@@ -200,6 +200,7 @@ jobs:
               "preservesAacSamplesAcrossResponses",
               "playsBothTracksAndSeeksToTheSecondFragment",
               "renewsBothTracksOnceAtTheFragmentBoundary",
+              "playsBothTracksPastOneMinuteWithoutRebuffering",
               "resolvesWebInBothPlayersAndPreservesQueueMetadata",
               "showsTheActualFallbackWithoutChangingQualityIndices",
               "distinguishesWebFailuresForEachItem",

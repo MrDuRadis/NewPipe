@@ -420,3 +420,14 @@ at least two minutes without seeking. Compare `playerTimeMs`, `endMs`,
 `targetMs` and `READAHEAD_WAIT_MS` in Copy SABR log. Check for complete media
 on both tracks beyond the old boundary, actual player progress, and no
 direct fallback. A later refusal at the same media boundary is still a failure.
+
+### Real-time offline Android regression
+
+`SabrMp4Test.playsBothTracksPastOneMinuteWithoutRebuffering` uses the
+existing silent AAC and black H.264 samples. It repeats their first 128 ms
+fragments with sequential decode timestamps in 17 batches of 4,096 ms per
+track, totalling 69,632 ms. A local interceptor supplies confirmed responses
+and a 15 s target. The test checks the final request position, both selected
+tracks, zero returns to BUFFERING after READY, and natural completion.
+This exercises ExoPlayer and the Android loaders at normal speed. It does
+not contact YouTube or measure server acceptance.
