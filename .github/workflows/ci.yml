@@ -78,7 +78,16 @@ jobs:
 
       - name: Build continuous APK and run JVM tests
         # use lintDebug to also run ktlint on shared files
-        run: ./gradlew assembleContinuous lintDebug testDebugUnitTest --stacktrace -DskipFormatKtlint
+        run: |
+          if [[ -n "${ORG_GRADLE_PROJECT_sabrPreview:-}" ]]; then
+            # Keep R8 and debug lint in separate invocations on the fork's preview runner.
+            options=(--max-workers=2 --stacktrace -DskipFormatKtlint
+              "-Dorg.gradle.jvmargs=-Xmx4096M --add-opens jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED")
+            ./gradlew assembleContinuous "${options[@]}"
+            ./gradlew lintDebug testDebugUnitTest "${options[@]}"
+          else
+            ./gradlew assembleContinuous lintDebug testDebugUnitTest --stacktrace -DskipFormatKtlint
+          fi
 
       - name: Verify the WEB session cache regressions
         if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
