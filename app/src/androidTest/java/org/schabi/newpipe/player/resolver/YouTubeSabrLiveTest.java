@@ -7,7 +7,7 @@ import android.graphics.ImageFormat;
 import android.media.ImageReader;
 import android.os.Bundle;
 import android.os.Handler;
-import android.os.Looper;
+import android.os.HandlerThread;
 import android.os.SystemClock;
 
 import androidx.preference.PreferenceManager;
@@ -15,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.google.android.exoplayer2.C;
+import com.google.android.exoplayer2.DefaultLoadControl;
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.PlaybackException;
 import com.google.android.exoplayer2.Player;
@@ -133,17 +134,28 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
     private void play(final MediaSource source, final long targetMs) {
         final long deadline = SystemClock.elapsedRealtime() + targetMs + 60000;
         // A real decoder output surface, drained without copying or storing any frames.
-        try (ImageReader sink = ImageReader.newInstance(640, 360, ImageFormat.PRIVATE, 3)) {
+        final HandlerThread drain = new HandlerThread("SabrFrameDrain");
+        drain.start();
+        try (ImageReader sink = ImageReader.newInstance(640, 360, ImageFormat.PRIVATE, 4)) {
             sink.setOnImageAvailableListener(reader -> {
                 try (var image = reader.acquireLatestImage()) {
                     if (image != null) {
                         frames.incrementAndGet();
                     }
                 }
-            }, new Handler(Looper.getMainLooper()));
+            }, new Handler(drain.getLooper()));
             try {
                 instrumentation.runOnMainSync(() -> {
-                    player = new ExoPlayer.Builder(context).build();
+                    final var builder = new ExoPlayer.Builder(context);
+                    if (log == null) {
+                        // Only the local, CPU-bound emulator preflight preloads two batches.
+                        // Leave the live player's startup and rebuffer thresholds untouched.
+                        builder.setLoadControl(new DefaultLoadControl.Builder()
+                                .setBufferDurationsMs(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                                        DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, 8000, 5000)
+                                .build());
+                    }
+                    player = builder.build();
                     player.setVideoSurface(sink.getSurface());
                     player.setVolume(0);
                     player.addListener(this);
@@ -163,7 +175,15 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
                     }
                     sink.setOnImageAvailableListener(null, null);
                 });
+                drain.quitSafely();
+                try {
+                    drain.join(2000);
+                } catch (final InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
             }
+        } finally {
+            drain.quitSafely();
         }
         if (result == null) {
             result = "PLAYBACK_TIMEOUT";
