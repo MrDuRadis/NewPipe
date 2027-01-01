@@ -17,10 +17,18 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.ENDPOINT;
+import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.Script;
+import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.UMP;
+import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.drain;
+import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.initial;
+import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.join;
+import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.response;
+import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.segment;
+import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.source;
+import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.spec;
 import static org.schabi.newpipe.player.datasource.sabr.UmpTrackReaderTest.AUDIO;
 import static org.schabi.newpipe.player.datasource.sabr.UmpTrackReaderTest.bytes;
-
-import android.net.Uri;
 
 import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.upstream.DataSpec;
@@ -54,58 +62,10 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import okhttp3.Call;
 import okhttp3.Connection;
-import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
-import okhttp3.Protocol;
-import okhttp3.Request;
-import okhttp3.Response;
-import okhttp3.ResponseBody;
 import okio.Buffer;
 
 public final class SabrDataSourceTest {
-    private static final String ENDPOINT = "https://r1.googlevideo.com/videoplayback?sig=fake";
-    private static final String UMP = "application/vnd.yt-ump";
-
-    private static DataSpec spec() {
-        final Uri uri = mock(Uri.class);
-        when(uri.toString()).thenReturn(SabrDataSource.TRACK_URI);
-        return new DataSpec.Builder().setUri(uri).build();
-    }
-
-    private static Response response(final Request request, final int status, final String type) {
-        return response(request, status, type, join(initial(1), segment(1, 0, 12)));
-    }
-
-    private static byte[] join(final byte[]... parts) {
-        final Buffer buffer = new Buffer();
-        for (final byte[] part : parts) {
-            buffer.write(part);
-        }
-        return buffer.readByteArray();
-    }
-
-    private static byte[] initial(final int last) {
-        return bytes(42, 9, 10, 1, 'v', 18, 2, 8, 42, 32, last,
-                20, 11, 8, 1, 18, 1, 'v', 24, 42, 64, 1, 112, 1,
-                21, 2, 1, 11, 22, 1, 1);
-    }
-
-    private static byte[] segment(final int index, final int start, final int value) {
-        return bytes(20, 15, 8, 2, 18, 1, 'v', 24, 42, 72, index,
-                88, start, 96, 10, 112, 1, 21, 2, 2, value, 22, 1, 2);
-    }
-
-    private static Response response(final Request request, final int status,
-                                     final String type, final byte[] payload) {
-        return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
-                .code(status).message("fixture")
-                .body(ResponseBody.create(payload, MediaType.get(type))).build();
-    }
-
-    private static SabrDataSource source(final Call.Factory calls) throws IOException {
-        return new SabrDataSource(ENDPOINT, AUDIO, bytes(5), bytes(6), calls);
-    }
-
     @Test
     public void sendsSessionOnlyInBodyAndDeliversOnlyMediaToPlayer() throws IOException {
         final Call call = mock(Call.class);
@@ -193,50 +153,6 @@ public final class SabrDataSourceTest {
             source.close();
         }
     }
-    private static final class Script implements Call.Factory {
-        private final byte[][] responses;
-        private final List<Request> requests = new ArrayList<>();
-
-        Script(final byte[]... responses) {
-            this.responses = responses;
-        }
-
-        @Override
-        public Call newCall(final Request request) {
-            final int index = requests.size();
-            requests.add(request);
-            if (index >= responses.length) {
-                throw new AssertionError("Unexpected extra SABR exchange");
-            }
-            final Call call = mock(Call.class);
-            final byte[] payload = responses[index];
-            try {
-                when(call.execute()).thenReturn(payload == null
-                        ? response(request, 403, "text/html")
-                        : response(request, 200, UMP, payload));
-            } catch (final IOException error) {
-                throw new AssertionError(error);
-            }
-            return call;
-        }
-
-        byte[] body(final int index) throws IOException {
-            final Buffer buffer = new Buffer();
-            requests.get(index).body().writeTo(buffer);
-            return buffer.readByteArray();
-        }
-    }
-
-    private static byte[] drain(final SabrDataSource source) throws IOException {
-        final Buffer result = new Buffer();
-        final byte[] buffer = new byte[8];
-        int count;
-        while ((count = source.read(buffer, 0, buffer.length)) != C.RESULT_END_OF_INPUT) {
-            result.write(buffer, 0, count);
-        }
-        return result.readByteArray();
-    }
-
     @Test
     public void chainsResponsesUntilDeclaredEndAndResetsOnReopen() throws IOException {
         final Script script = new Script(
@@ -1252,37 +1168,6 @@ public final class SabrDataSourceTest {
     }
 
     @Test
-    public void b69PendingAudioHonorsExplicitBackoffWithRequestMetadata() throws IOException {
-        for (final byte[] metadata : new byte[][]{
-                bytes(52, 0), bytes(53, 0), bytes(52, 2, 8, 1, 53, 2, 8, 1)}) {
-            final var script = new Script(join(bytes(47, 0, 58, 2, 8, 2), metadata,
-                    bytes(35, 12, 8, 152, 117, 24, 224, 212, 3, 32, 1, 58, 1, 56)),
-                    join(bytes(58, 2, 8, 1), initial(1), segment(1, 0, 12)));
-            final var log = new SabrLog(null, true);
-            final var source = source(script);
-            source.attachLog(log);
-            source.open(spec());
-            assertArrayEquals(bytes(11, 12), drain(source));
-            source.close();
-            assertEquals(2, script.requests.size());
-            assertTrue(log.snapshot().contains("outcome=PROTECTION_PENDING_WAIT"));
-            assertTrue(log.snapshot().contains("SESSION_DELAY_MS 1"));
-        }
-    }
-
-    @Test
-    public void requestMetadataDoesNotAuthorizeUnknownOrUnprotectedWaits() throws IOException {
-        for (final byte[] before : new byte[][]{bytes(47, 0), bytes(58, 2, 8, 2, 99, 0),
-                bytes(58, 2, 8, 1)}) {
-            final var script = new Script(join(before, bytes(52, 0, 53, 0, 35, 2, 32, 1)));
-            final var source = source(script);
-            source.open(spec());
-            assertThrows(SabrDataSource.ControlFailure.class, () -> drain(source));
-            assertEquals(1, script.requests.size());
-        }
-    }
-
-    @Test
     public void pendingWithExplicitWaitCanBeConfirmedInSameSession() throws IOException {
         final var script = new Script(bytes(47, 0, 58, 2, 8, 2, 35, 2, 32, 1),
                 join(bytes(58, 2, 8, 1), initial(1), segment(1, 0, 12)));
@@ -1455,50 +1340,6 @@ public final class SabrDataSourceTest {
             assertTrue(log.snapshot().contains("kind=" + expected[i] + " phase="));
             assertFalse(log.snapshot().contains("secret"));
             assertFalse(log.snapshot().contains("private"));
-        }
-    }
-
-    @Test
-    public void explicitLoaderCancellationIsNotATimeout() throws IOException {
-        final var script = new Script(initial(1));
-        final var source = source(script);
-        final var log = new SabrLog(null, true);
-        source.attachLog(log);
-        source.open(spec());
-        source.cancel();
-        assertThrows(InterruptedIOException.class, () -> drain(source));
-        assertTrue(log.snapshot().contains("audio BODY_FAILED call=1 kind=CANCELLED"));
-    }
-
-    @Test
-    public void bodyFailuresAreDistinctFromHeaderFailuresAndRedacted() throws IOException {
-        for (final boolean timeout : new boolean[]{true, false}) {
-            final Call call = mock(Call.class);
-            when(call.isCanceled()).thenReturn(timeout);
-            final var problem = new InterruptedIOException(timeout ? "timeout" : "private");
-            final var stream = new java.io.InputStream() {
-                @Override
-                public int read() throws IOException {
-                    throw problem;
-                }
-            };
-            final var body = ResponseBody.create(MediaType.get(UMP), -1,
-                    okio.Okio.buffer(okio.Okio.source(stream)));
-            final var request = new Request.Builder().url(ENDPOINT).build();
-            when(call.execute()).thenReturn(response(request, 200, UMP).newBuilder()
-                    .body(body).build());
-            final var source = source(ignored -> call);
-            final var log = new SabrLog(null, true);
-            source.attachLog(log);
-            source.open(spec());
-            assertThrows(InterruptedIOException.class, () -> drain(source));
-            final String report = log.snapshot();
-            final String kind = timeout ? "TIMEOUT" : "INTERRUPTED";
-            assertTrue(report.contains("audio BODY_FAILED call=1 kind=" + kind));
-            assertTrue(report.contains("bodyFailures=1 lastBodyFailure=" + kind));
-            assertTrue(report.contains("lastHttp=200"));
-            assertTrue(report.contains("callFailures=0"));
-            assertFalse(report.contains("private"));
         }
     }
 
