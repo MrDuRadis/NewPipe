@@ -8,7 +8,7 @@ name for serialized download metadata. Its license and author credits are retain
 
 Check out the Android fork and the extractor fork in sibling directories named
 `NewPipe` and `NewPipeExtractor`. Use extractor revision
-`493da898332630fec3fffee5185de7cb804626b6`. With JDK 21, the JDK 17 toolchain and
+`1f0057fee43038969f6f3fdb0fe08c28505ed322`. With JDK 21, the JDK 17 toolchain and
 Android SDK 37 available, run these commands from `NewPipe`.
 
 ```sh
@@ -70,8 +70,13 @@ A duration of -1 indicates a stage that did not run.
 - `NOT_RUN` means the WEB media URL preparation stage was never reached.
 - `NOT_NEEDED` and `PREPARED` indicate an unchanged ordinary endpoint and
   an accepted player result respectively.
-- `PLAYER_IO` means the manager reported an I/O cause. `PLAYER_ERROR` is
-  any other manager failure. No exception message or URL is copied.
+- `PLAYER_IO` means the manager reported an I/O cause.
+- `PLAYER_SOURCE` identifies failure to obtain the player code;
+  `PLAYER_FUNCTION_EXTRACTION` identifies failure to locate, extract or build
+  the helper; `PLAYER_FUNCTION_EXECUTION` identifies failure while running it.
+  `PLAYER_ERROR` remains a generic fallback. No exception message or URL is
+  copied. The isolated player helper test uses a synthetic object only and
+  does not establish that a current live player is compatible.
 - `NO_RESULT`, `INVALID_RESULT`, `INVALID_INPUT`, `UNCHANGED`,
   `DESTINATION_CHANGED` and `QUERY_CHANGED` describe local rejection of
   the result. No rejected endpoint is sent to the media server.

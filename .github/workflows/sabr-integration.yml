@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: MrDuRadis/NewPipeExtractor
-          ref: 493da898332630fec3fffee5185de7cb804626b6
+          ref: 1f0057fee43038969f6f3fdb0fe08c28505ed322
           path: NewPipeExtractor
           persist-credentials: false
       - uses: gradle/actions/wrapper-validation@v6
@@ -35,6 +35,13 @@ jobs:
           java-version: |
             17
             21
+      - name: Test isolated player preparation and diagnostic categories
+        working-directory: NewPipeExtractor
+        run: >-
+          ./gradlew :extractor:test
+          --tests org.schabi.newpipe.extractor.services.youtube.YoutubePlayerHelperTest
+          --tests org.schabi.newpipe.extractor.services.youtube.extractors.WebSabrSessionTest
+          -Ddownloader=MOCK --stacktrace
       - name: Test the extractor and the Android transport together
         working-directory: NewPipe
         run: ./gradlew -p sabr-integration testDebugUnitTest --stacktrace
