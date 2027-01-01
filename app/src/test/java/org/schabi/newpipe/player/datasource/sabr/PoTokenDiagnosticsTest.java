@@ -22,6 +22,8 @@ public final class PoTokenDiagnosticsTest {
         assertEquals(500L, first.ageMs());
         assertEquals(Long.valueOf(200L), first.localRemainingMs());
         assertEquals(PoTokenDiagnostics.Origin.REUSED, first.origin());
+        assertEquals(PoTokenDiagnostics.WebViewIntegrityConfig.NOT_MEASURED,
+                first.webViewIntegrityConfig());
 
         final var expired = proof.snapshot(2000000000L, 2300L);
         assertEquals(1000L, expired.ageMs());
@@ -31,6 +33,16 @@ public final class PoTokenDiagnosticsTest {
                 1000000000L, null).snapshot(0, 0);
         assertEquals(-1L, unknown.ageMs());
         assertNull(unknown.localRemainingMs());
+    }
+
+    @Test
+    public void preservesConfigurationRatherThanAnAttestationVerdict() {
+        for (final var configuration : PoTokenDiagnostics.WebViewIntegrityConfig.values()) {
+            final var proof = new PoTokenDiagnostics(PoTokenDiagnostics.Origin.FRESH,
+                    1000000000L, 2000L, configuration);
+            assertEquals(configuration, proof.snapshot(1500000000L, 1800L)
+                    .webViewIntegrityConfig());
+        }
     }
 
     @Test

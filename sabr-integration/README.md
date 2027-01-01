@@ -8,7 +8,7 @@ name for serialized download metadata. Its license and author credits are retain
 
 Check out the Android fork and the extractor fork in sibling directories named
 `NewPipe` and `NewPipeExtractor`. Use extractor revision
-`abf2c308d4e681a4c4484849a67bc9f57cda9ccb`. With JDK 21, the JDK 17 toolchain and
+`93528a0e6fb3747ffe43d43ecb472fe048bc19d6`. With JDK 21, the JDK 17 toolchain and
 Android SDK 37 available, run these commands from `NewPipe`.
 
 ```sh
@@ -292,3 +292,51 @@ This still does not establish server acceptance or a supported native proof scop
 The cross-fork offline test uses synthetic provider observations and checks that
 they survive extraction and are associated with the terminal response without a
 further POST. The tested proof remains unchanged.
+
+
+### Preview 36: read-only WebView Media Integrity capability
+
+The existing proof-generation WebView records the result of the public
+`WEBVIEW_MEDIA_INTEGRITY_API_STATUS` feature check and, if available, the
+configuration exposed by `WebSettingsCompat.getWebViewMediaIntegrityApiStatus`.
+The probe runs once at construction on the main thread. It neither changes
+settings nor requests an attestation; WebView network settings and proof
+generation are untouched. It records no app identity, provider token, origin
+rule, or response payload. The snapshot follows the existing manifest-bound
+diagnostics and is appended as `webViewIntegrityConfig` on request and UMP
+response lines. Meanings:
+
+- `UNSUPPORTED`: feature check returned false;
+- `QUERY_FAILED`: configuration could not be read;
+- `NOT_MEASURED`: provider does not supply the observation;
+- `ORIGIN_OVERRIDES_PRESENT`: rules exist, no effective origin decision inferred;
+- `DEFAULT_ENABLED`, `DEFAULT_WITHOUT_APP_IDENTITY`, `DEFAULT_DISABLED` or
+  `DEFAULT_OTHER`: default configuration in the absence of overrides.
+
+Even `DEFAULT_ENABLED` is not a token, a native SABR capability, or acceptance
+by the server. An ordinary streaming URL proof remains distinct from native
+attestation. The synthetic cross-fork regression now associates this category
+with the correct manifest and confirms that a terminal required response
+still stops delivery, with the same serialized streaming proof and no further
+POST. The Java and Kotlin tests separately exercise metadata defaults,
+classification and unknown states.
+
+**Conditional future native contract.** The documented Android WebView
+[configuration API](https://developer.android.com/reference/androidx/webkit/WebViewMediaIntegrityApiStatusConfig)
+controls embedded-origin permissions; the
+[official YouTube player](https://developers.google.com/youtube/iframe_api_reference#Android_WebView_Media_Integrity_API_integration)
+handles its own attestation. No supported native raw-SABR attestation operation
+has been identified. A future `SabrAttestationProvider` must be separate from
+the ordinary PO provider and must have an explicitly supported verification
+contract with the media service (native client identity, proof scope and
+server-defined exchange, acceptance, rejection and expiration). No live
+attestation stub is added in this preview. The current mock transport is the
+controlled test surface for the protection boundary; tests must not imply a
+real attestation or transfer credentials from an embedded player.
+
+For the next diagnostic, use an authorized test item and copy the app's SABR
+report after the first outcome. Stop on the required state. This preview
+only measures configuration and is not expected to fix the cutoff. If
+`DEFAULT_ENABLED` is observed, it does not establish that the native source
+can obtain an accepted proof. Do not repeatedly retest the same denied
+session or generate new previews without a concrete supported capability.
