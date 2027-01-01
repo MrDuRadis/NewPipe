@@ -249,6 +249,9 @@ public final class SabrResolverTest {
             final String batch = SabrPlayback.batchReport(context, true);
             assertTrue(batch.contains("NewPipe SABR batch v1 build="));
             assertTrue(batch.contains("trials=2"));
+            assertTrue(batch.contains(" videoKey="));
+            assertTrue(batch.contains(" sessionKey="));
+            assertFalse(batch.contains("videoKey=unknown"));
             assertTrue(batch.contains("lab MARK"));
             assertTrue(batch.contains("extraction=NO_CONFIG"));
             assertFalse(batch.contains("Ag=="));

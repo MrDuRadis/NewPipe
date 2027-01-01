@@ -199,7 +199,7 @@ public final class SabrPlayback {
         if (info.getServiceId() != ServiceList.YouTube.getServiceId() || !isEnabled(context)) {
             return new Selection(null, 0);
         }
-        final SabrLog log = new SabrLog(outcome(info), quality == null);
+        final SabrLog log = new SabrLog(outcome(info), quality == null, info.getId());
         if (info.getStreamDiagnostics() instanceof WebSabrSession.Report report) {
             log.extraction(report);
         }

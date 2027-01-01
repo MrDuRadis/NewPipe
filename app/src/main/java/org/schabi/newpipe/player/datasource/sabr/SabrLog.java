@@ -6,7 +6,12 @@ import androidx.annotation.Nullable;
 import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics;
 import org.schabi.newpipe.extractor.services.youtube.extractors.WebSabrSession;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /** Bounded, per-source diagnostics. No free text, URLs, track objects or exceptions. */
@@ -14,6 +19,10 @@ public final class SabrLog {
     private static final int START_LIMIT = 40;
     private static final int TAIL_LIMIT = 76;
     private static final int BATCH_TAIL_LIMIT = 256;
+    private static final byte[] SALT = UUID.randomUUID().toString()
+            .getBytes(StandardCharsets.UTF_8);
+    final String sessionKey = UUID.randomUUID().toString();
+    private final String videoKey;
     private static volatile long generation;
     @Nullable private static volatile SabrLog current;
 
@@ -23,7 +32,7 @@ public final class SabrLog {
         DIRECT_FALLBACK, DIRECT_RESOLVE, RECOVERY_UNAVAILABLE, RECOVERY_TOO_LATE,
         TRACK_BYTES, SESSION_DELAY_MS, ATTACHED, PLAY_REQUESTED, PAUSE_REQUESTED,
         PLAYING, NOT_PLAYING, ATTESTATION_BLOCKED, READAHEAD_WAIT_MS, POLICY_RESUME_AT_MS,
-        POLICY_STALLED
+        POLICY_STALLED, PAUSE_WAIT_MS
     }
 
     enum BodyType {
@@ -31,7 +40,8 @@ public final class SabrLog {
     }
 
     enum Failure {
-        CANCELLED, TIMEOUT, DNS, TLS, CONNECT, NO_ROUTE, SOCKET, EOF, PROTOCOL, SERVICE, IO
+        CANCELLED, INTERRUPTED, TIMEOUT, DNS, TLS, CONNECT, NO_ROUTE, SOCKET, EOF,
+        PROTOCOL, SERVICE, IO
     }
 
     private final ArrayDeque<String> startup = new ArrayDeque<>();
@@ -46,6 +56,8 @@ public final class SabrLog {
         private int waits;
         private int httpErrors;
         private int callFailures;
+        private int bodyFailures;
+        private Failure lastBodyFailure;
         private long bytes;
         private long lastMediaEndMs = -1;
         private int lastMediaCall;
@@ -63,7 +75,10 @@ public final class SabrLog {
                         .append(" itag=").append(itag).append(" lastHttp=").append(lastHttp)
                         .append(" policyAtMs=").append(firstPolicyMs)
                         .append(" requestMs=").append(lastRequestMs)
-                        .append(" aheadMs=").append(lastAheadMs);
+                        .append(" aheadMs=").append(lastAheadMs)
+                        .append(" bodyFailures=").append(bodyFailures)
+                        .append(" lastBodyFailure=").append(lastBodyFailure == null
+                                ? "NONE" : lastBodyFailure);
             }
         }
     }
@@ -110,8 +125,29 @@ public final class SabrLog {
     private long lastPlayingPosition = -1;
 
     public SabrLog(@Nullable final WebSabrSession.Status status, final boolean audioOnly) {
+        this(status, audioOnly, null);
+    }
+
+    public SabrLog(@Nullable final WebSabrSession.Status status, final boolean audioOnly,
+                   @Nullable final String videoId) {
+        videoKey = pseudonym(videoId);
         this.audioOnly = audioOnly;
         extraction = status == null ? "UNKNOWN" : status.name();
+    }
+
+    // Comparable within this process only. Neither the salt nor the raw ID is exported.
+    private static String pseudonym(@Nullable final String videoId) {
+        if (videoId == null || videoId.isEmpty()) {
+            return "unknown";
+        }
+        try {
+            final var digest = MessageDigest.getInstance("SHA-256");
+            digest.update(SALT);
+            final byte[] hash = digest.digest(videoId.getBytes(StandardCharsets.UTF_8));
+            return Long.toHexString(ByteBuffer.wrap(hash).getLong());
+        } catch (final NoSuchAlgorithmException unavailable) {
+            return "unknown";
+        }
     }
 
     public static synchronized void reset() {
@@ -166,10 +202,11 @@ public final class SabrLog {
         if (event == Event.PAUSE_REQUESTED && pauseStart < 0) {
             pauses++;
             pauseStart = elapsed();
-        } else if (event == Event.PLAY_REQUESTED && pauseStart >= 0) {
-            pausedMs += elapsed() - pauseStart;
-            pauseStart = -1;
-        } else if (event == Event.ENDED) {
+        } else if (event == Event.PLAY_REQUESTED || event == Event.PLAYING
+                || event == Event.ENDED || event == Event.PLAYER_ERROR) {
+            finishPause();
+        }
+        if (event == Event.ENDED) {
             ended = true;
         }
         if (event == Event.READY || event == Event.FIRST_FRAME) {
@@ -185,6 +222,19 @@ public final class SabrLog {
             firstError = "atMs=" + elapsed() + " posMs=" + positionMs + " code=" + code;
         }
         add("player " + event + " posMs=" + positionMs + " code=" + code);
+    }
+
+    private void finishPause() {
+        pausedMs = totalPausedMs();
+        pauseStart = -1;
+    }
+
+    synchronized long totalPausedMs() {
+        return pausedMs + (pauseStart < 0 ? 0 : elapsed() - pauseStart);
+    }
+
+    synchronized boolean paused() {
+        return pauseStart >= 0 && enabled();
     }
 
     synchronized boolean finished() {
@@ -263,7 +313,7 @@ public final class SabrLog {
                 + " audioOut=" + audioOut + " videoOut=" + videoOut);
     }
 
-    public void seek(final long fromMs, final long toMs) {
+    public synchronized void seek(final long fromMs, final long toMs) {
         seeks++;
         add("player SEEK fromMs=" + fromMs + " toMs=" + toMs);
     }
@@ -397,6 +447,15 @@ public final class SabrLog {
                 + trace.failureInfo() + " call=" + call);
     }
 
+    synchronized void bodyFailed(final boolean audio, final int call, final Failure kind,
+                                 final long delivered, final long lifetimeMs) {
+        final TrackStats summary = stats(audio);
+        summary.bodyFailures++;
+        summary.lastBodyFailure = kind;
+        add(label(audio) + "BODY_FAILED call=" + call + " kind=" + kind
+                + " deliveredBytes=" + delivered + " lifetimeMs=" + lifetimeMs);
+    }
+
     private synchronized void add(final String entry) {
         if (!enabled()) {
             return;
@@ -448,9 +507,11 @@ public final class SabrLog {
         }
         if (plan != null) {
             result.append("\nlab ").append(plan).append(" settingsApplied=").append(changes)
+                    .append(" videoKey=").append(videoKey).append(" sessionKey=").append(sessionKey)
                     .append(" firstPosMs=").append(firstPosition)
                     .append(" speed=").append(lastSpeed).append(" seeks=").append(seeks)
-                    .append(" pauses=").append(pauses).append(" pausedMs=").append(pausedMs)
+                    .append(" pauses=").append(pauses).append(" pausedMs=").append(totalPausedMs())
+                    .append(" pauseActive=").append(paused())
                     .append(" speedChangePosMs=").append(firstSpeedChangeMs)
                     .append(" ended=").append(ended).append(" lastPosMs=").append(lastPosition)
                     .append(" bufferMs=").append(lastBuffer)

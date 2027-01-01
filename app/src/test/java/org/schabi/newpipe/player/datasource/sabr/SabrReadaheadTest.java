@@ -46,6 +46,19 @@ public final class SabrReadaheadTest {
     }
 
     @Test
+    public void pauseExtendsOnlyTheLocalReadaheadBudget() throws IOException {
+        final var session = new SabrSession(new SabrTrack("v", 42, 0, "", true, 1, "x"));
+        bufferFirstSegment(session);
+        session.policy(bytes(8, 152, 117, 24, 224, 212, 3));
+        // b69 trial 6 had 18,999 ms ahead at the 30,002 ms local deadline.
+        assertEquals(0, session.readaheadWaitMs(1001, 30002));
+        assertEquals(3999, session.readaheadWaitMs(1001, 30002, 24033));
+        assertEquals(0, session.readaheadWaitMs(5001, 34002, 24033));
+        assertEquals(100, session.readaheadWaitMs(1001, 59900, 53000));
+        assertEquals(0, session.readaheadWaitMs(1001, 60000, 53000));
+    }
+
+    @Test
     public void missingMinimumDoesNotReuseThePreviousPolicy() throws IOException {
         final var session = new SabrSession(new SabrTrack("v", 42, 0, "", true, 1, "x"));
         bufferFirstSegment(session);

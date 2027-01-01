@@ -181,7 +181,11 @@ final class UmpTrackReader {
                     && selectedHeaders == 0 && otherHeaders == 0
                     && session.hasControlWait()) {
                 try {
-                    if (unknownPart || requestMetadata
+                    // A pending response may carry request identifiers and cancellation
+                    // metadata alongside an explicit backoff (b69, paused audio). Neither
+                    // metadata nor a pending status alone authorizes another request.
+                    if (unknownPart
+                            || (requestMetadata && (protectionParts != 1 || !protectionPending))
                             || (playbackStartPolicy && !protectionPending)) {
                         throw new IOException("Unknown part in SABR control response");
                     }

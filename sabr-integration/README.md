@@ -63,10 +63,12 @@ checkpoint by three seconds or more skips it. The lab leaves normal speed
 preferences alone and does not change transport, retries or authorization.
 
 Use one authorized VOD from the beginning with the same quality for each
-trial. Use 1x, 0.75x and 1.25x without a pause first. Then try 1x with the
-30 s pause, wait 15 s and resume. Stop after the first error or 90 s of
-media. Close the source before applying the next plan. Avoid resuming
-from history. A new source starts another trial, including quality changes.
+trial. Compare normal speed without a pause against normal speed with the
+30 s checkpoint. Wait 35 s at that checkpoint, then resume manually. Stop at
+the first error or 90 s of media. Avoid resuming from history. A new source
+starts another trial, including quality changes. Reattaching the same source
+replaces its earlier snapshot. Compare sessionKey across exports, since rows
+may move. The videoKey pseudonym is stable only in this app process.
 An in-place option change or marker stays in the same trial. Starting
 collection mid-playback includes the source's earlier in-memory diagnostics.
 Queue preloads do not enter the batch until explicitly activated.
@@ -80,6 +82,15 @@ stops recording but keeps the batch. Clearing it also turns collection off.
 Each recorded log keeps its first 40 and latest 256 events. Check dropped
 and evicted counts. The batch contains no media URLs, video IDs, proof
 values or cookies. No network upload is performed by the lab.
+
+During an explicit pause, only the local 30 s readahead cap stops counting
+time. Server intervals and backoff still use elapsed time. PAUSE_WAIT_MS
+measures pause time inside a completed readahead wait. The lab summary also
+counts open pauses and freezes the duration at a player error. When a pending
+response carries parts 52 or 53 together with a positive backoff, the same
+bounded control wait applies. An explicit attestation requirement still stops
+both loaders. Check BODY_FAILED and lastBodyFailure for errors during UMP
+reads after HTTP headers. CALL_FAILED covers failures before headers.
 
 ## Sharing a playback log
 

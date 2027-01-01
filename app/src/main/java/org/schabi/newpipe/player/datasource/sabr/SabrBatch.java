@@ -49,10 +49,12 @@ public final class SabrBatch {
 
     // Freeze plain text on transition. No references to players, contexts or media.
     private static final class Trial {
+        private final String sessionKey;
         private final String full;
         private final String summary;
 
         Trial(final SabrLog log) {
+            sessionKey = log.sessionKey;
             full = log.snapshot();
             summary = log.summary();
         }
@@ -91,6 +93,9 @@ public final class SabrBatch {
         if (options == null || attached == null || !attached.enabled() || attached.finished()) {
             return;
         }
+        // A reattached source already contains all its earlier events. Replace its
+        // frozen snapshot instead of counting this same source twice.
+        HISTORY.removeIf(trial -> trial.sessionKey.equals(attached.sessionKey));
         if (HISTORY.size() == LIMIT) {
             HISTORY.removeFirst();
             evicted++;

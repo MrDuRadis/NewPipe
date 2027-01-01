@@ -23,6 +23,7 @@ import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.ProtocolException;
 import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.net.UnknownServiceException;
 import java.util.ArrayList;
@@ -536,15 +537,31 @@ public final class SabrDataSource extends BaseDataSource {
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
     }
 
-    private static SabrLog.Failure failure(final Call call, final IOException error) {
-        if (call.isCanceled() || Thread.currentThread().isInterrupted()) {
+    private SabrLog.Failure failure(final Call call, final IOException error) {
+        if (cancelled.getCount() == 0) {
             return SabrLog.Failure.CANCELLED;
         }
-        // OkHttp can wrap e.g. an EOF while reading response headers in IOException.
+        if (Thread.currentThread().isInterrupted()) {
+            return SabrLog.Failure.INTERRUPTED;
+        }
+        // OkHttp also cancels a call on deadline. Look for an explicit timeout
+        // before interpreting isCanceled(). Never record the exception text.
         Throwable cause = error;
         for (int depth = 0; cause != null && depth < 8; depth++) {
-            if (cause instanceof InterruptedIOException) {
+            if (cause instanceof SocketTimeoutException
+                    || (cause instanceof InterruptedIOException
+                    && "timeout".equalsIgnoreCase(cause.getMessage()))) {
                 return SabrLog.Failure.TIMEOUT;
+            }
+            cause = cause.getCause();
+        }
+        if (call.isCanceled()) {
+            return SabrLog.Failure.CANCELLED;
+        }
+        cause = error;
+        for (int depth = 0; cause != null && depth < 8; depth++) {
+            if (cause instanceof InterruptedIOException) {
+                return SabrLog.Failure.INTERRUPTED;
             } else if (cause instanceof UnknownHostException) {
                 return SabrLog.Failure.DNS;
             } else if (cause instanceof SSLException) {
@@ -639,12 +656,14 @@ public final class SabrDataSource extends BaseDataSource {
             // or lock is held while playback catches up. Always honor explicit backoff.
             if (playhead != null) {
                 final long started = System.nanoTime();
+                final long priorPause = log == null ? 0 : log.totalPausedMs();
                 boolean waited = false;
                 while (true) {
                     checkCancelled();
                     checkAttestation();
+                    final long pausedMs = log == null ? 0 : log.totalPausedMs() - priorPause;
                     final long waitMs = session.readaheadWaitMs(playhead.getAsLong(),
-                            elapsedMs(requestStartedNanos));
+                            elapsedMs(requestStartedNanos), pausedMs);
                     if (waitMs == 0) {
                         break;
                     }
@@ -654,6 +673,9 @@ public final class SabrDataSource extends BaseDataSource {
                 }
                 if (waited) {
                     record(SabrLog.Event.READAHEAD_WAIT_MS, elapsedMs(started));
+                    if (log != null && log.totalPausedMs() > priorPause) {
+                        record(SabrLog.Event.PAUSE_WAIT_MS, log.totalPausedMs() - priorPause);
+                    }
                 }
             }
         } catch (final InterruptedException interrupted) {
@@ -786,6 +808,10 @@ public final class SabrDataSource extends BaseDataSource {
             }
             throw new IncompleteTrackException(opening, error);
         } catch (final IOException error) {
+            if (reader != null && pending != null && log != null && log.enabled()) {
+                log.bodyFailed(track.audio, logCall, failure(pending, error),
+                        responseBytes, elapsedMs(requestStartedNanos));
+            }
             final IOException failure = playbackFailure(error);
             record(SabrLog.Event.READ_FAILED, requestNumber);
             close();

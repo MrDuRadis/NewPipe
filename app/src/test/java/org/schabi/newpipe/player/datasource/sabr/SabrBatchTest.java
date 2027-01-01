@@ -52,6 +52,51 @@ public final class SabrBatchTest {
     }
 
     @Test
+    public void reattachingReplacesTheOldSnapshotAndPreservesAnonymousKeys() {
+        SabrBatch.configure(NORMAL);
+        final var first = new SabrLog(null, false, "private-video");
+        SabrLog.activate(first);
+        first.mark(111);
+        SabrLog.activate(null);
+        SabrLog.activate(first);
+        first.mark(222);
+        assertEquals(1, SabrBatch.size());
+        final String report = SabrBatch.export(true);
+        assertEquals(1, report.split("posMs=111", -1).length - 1);
+        assertTrue(report.contains("posMs=222"));
+        assertFalse(report.contains("private-video"));
+        final String key = report.split(" videoKey=")[1].split(" ")[0];
+        assertFalse("unknown".equals(key));
+        final var second = new SabrLog(null, false, "private-video");
+        SabrLog.activate(second);
+        assertEquals(2, SabrBatch.size());
+        assertTrue(second.summary().contains("videoKey=" + key + " "));
+        assertFalse(second.summary().contains(first.sessionKey));
+        final var third = new SabrLog(null, false, "another-video");
+        SabrLog.activate(third);
+        assertFalse(third.summary().contains("videoKey=" + key + " "));
+    }
+
+    @Test
+    public void countsUnfinishedPauseAndFreezesItAtFailure() throws InterruptedException {
+        SabrBatch.configure(NORMAL);
+        final var log = new SabrLog(null, false);
+        SabrLog.activate(log);
+        log.player(SabrLog.Event.NOT_PLAYING, 30000, 2);
+        assertFalse(log.paused());
+        log.player(SabrLog.Event.PAUSE_REQUESTED, 30000, 1);
+        Thread.sleep(10);
+        assertTrue(log.totalPausedMs() > 0);
+        assertTrue(log.summary().contains("pauseActive=true"));
+        log.player(SabrLog.Event.PLAYER_ERROR, 30000, 2000);
+        final long frozen = log.totalPausedMs();
+        assertFalse(log.paused());
+        assertTrue(log.summary().contains("pauses=1 pausedMs=" + frozen + " pauseActive=false"));
+        log.player(SabrLog.Event.PLAY_REQUESTED, 30000, 1);
+        assertEquals(frozen, log.totalPausedMs());
+    }
+
+    @Test
     public void checkpointsAreOptionalOncePerSourceAndNeverAutoResume() {
         final var log = new SabrLog(null, false);
         SabrLog.activate(log);

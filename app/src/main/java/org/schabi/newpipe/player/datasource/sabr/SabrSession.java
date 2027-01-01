@@ -379,7 +379,14 @@ final class SabrSession {
     }
 
     long readaheadWaitMs(final long sampleMs, final long elapsedMs) {
-        final long budget = Math.min(maxIntervalMs, MAX_BACKOFF_MS) - elapsedMs;
+        return readaheadWaitMs(sampleMs, elapsedMs, 0);
+    }
+
+    long readaheadWaitMs(final long sampleMs, final long elapsedMs, final long pausedMs) {
+        // Only active time consumes the local pacing cap. The server interval uses
+        // wall time even during a user pause. Explicit backoff is handled separately.
+        final long activeMs = Math.max(0, elapsedMs - pausedMs);
+        final long budget = Math.min(maxIntervalMs - elapsedMs, MAX_BACKOFF_MS - activeMs);
         if (resumeAtMs >= 0) {
             return Math.max(0, Math.min(resumeAtMs - playerTimeMs(sampleMs), budget));
         }
