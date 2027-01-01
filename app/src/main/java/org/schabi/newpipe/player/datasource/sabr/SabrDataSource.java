@@ -16,10 +16,15 @@ import com.google.android.exoplayer2.upstream.DataSpec;
 import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics;
 import org.schabi.newpipe.player.datasource.sabr.UmpTrackReader.RedirectRejection;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.ProtocolException;
+import java.net.SocketException;
 import java.net.UnknownHostException;
+import java.net.UnknownServiceException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -30,6 +35,8 @@ import java.util.function.LongSupplier;
 import javax.net.ssl.SSLException;
 
 import okhttp3.Call;
+import okhttp3.ConnectionPool;
+import okhttp3.EventListener;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -50,6 +57,10 @@ public final class SabrDataSource extends BaseDataSource {
             .followRedirects(false)
             .followSslRedirects(false)
             .retryOnConnectionFailure(false)
+            .eventListenerFactory(call -> {
+                final var trace = call.request().tag(SabrCallTrace.class);
+                return trace == null ? EventListener.NONE : trace;
+            })
             .callTimeout(30, TimeUnit.SECONDS)
             .build();
 
@@ -58,6 +69,7 @@ public final class SabrDataSource extends BaseDataSource {
     private long routeExpiry = -1;
     private final SabrTrack track;
     private final Call.Factory calls;
+    @Nullable private OkHttpClient trackClient;
     private final HttpUrl endpoint;
     private final byte[] config;
     private final byte[] token;
@@ -365,6 +377,20 @@ public final class SabrDataSource extends BaseDataSource {
         routeExpiry = -1;
     }
 
+    // Never start a new playback or seek on a socket left idle by another open.
+    // Keep connection reuse for sequential requests within this track only.
+    Call.Factory callsForOpen() {
+        if (active.calls != CLIENT) {
+            return active.calls;
+        }
+        if (trackClient == null) {
+            trackClient = CLIENT.newBuilder()
+                    .connectionPool(new ConnectionPool(1, 30, TimeUnit.SECONDS))
+                    .build();
+        }
+        return trackClient;
+    }
+
     private void exchange() throws IOException {
         // Recheck after each server backoff and each seek, before creating the HTTP call.
         checkCancelled();
@@ -402,7 +428,9 @@ public final class SabrDataSource extends BaseDataSource {
                 .build();
         final long playerTimeMs = session.playerTimeMs(
                 playhead == null ? -1 : playhead.getAsLong());
+        final SabrCallTrace trace = new SabrCallTrace();
         final Request request = new Request.Builder()
+                .tag(SabrCallTrace.class, trace)
                 .url(url)
                 .header("Accept", UMP)
                 .header("Accept-Encoding", "identity")
@@ -410,7 +438,7 @@ public final class SabrDataSource extends BaseDataSource {
                         session, playerTimeMs)))
                 .build();
         checkAttestation();
-        final Call call = active.calls.newCall(request);
+        final Call call = callsForOpen().newCall(request);
         pending = call;
         checkCancelled();
         // Admission is checked again after a potentially concurrent refusal. Calls already
@@ -418,7 +446,7 @@ public final class SabrDataSource extends BaseDataSource {
         checkAttestation();
         responseBytes = 0;
         requestStartedNanos = System.nanoTime();
-        response = execute(call, playerTimeMs);
+        response = execute(call, playerTimeMs, trace);
         checkCancelled();
         if (response.code() == 403) {
             // A sibling may have received a refusal while this HTTP request was in flight.
@@ -439,7 +467,8 @@ public final class SabrDataSource extends BaseDataSource {
         requestNumber++;
     }
 
-    private Response execute(final Call call, final long playerTimeMs) throws IOException {
+    private Response execute(final Call call, final long playerTimeMs,
+                             final SabrCallTrace trace) throws IOException {
         if (log == null || !log.enabled()) {
             return call.execute();
         }
@@ -450,14 +479,15 @@ public final class SabrDataSource extends BaseDataSource {
         try {
             result = call.execute();
         } catch (final IOException error) {
-            log.failed(track.audio, requestNumber, elapsedMs(start), failure(call, error));
+            log.failed(track.audio, requestNumber, elapsedMs(start), failure(call, error), trace);
             throw error;
         }
         // Never consume an error body. Retain fixed categories and numeric metadata only.
         final var body = result.body();
         log.response(track.audio, requestNumber, result.code(), elapsedMs(start),
                 body == null ? SabrLog.BodyType.UNKNOWN : bodyType(body.contentType()),
-                body == null ? -1 : body.contentLength(), result.protocol() == Protocol.HTTP_2);
+                body == null ? -1 : body.contentLength(), result.protocol() == Protocol.HTTP_2,
+                trace);
         return result;
     }
 
@@ -468,14 +498,30 @@ public final class SabrDataSource extends BaseDataSource {
     private static SabrLog.Failure failure(final Call call, final IOException error) {
         if (call.isCanceled() || Thread.currentThread().isInterrupted()) {
             return SabrLog.Failure.CANCELLED;
-        } else if (error instanceof InterruptedIOException) {
-            return SabrLog.Failure.TIMEOUT;
-        } else if (error instanceof UnknownHostException) {
-            return SabrLog.Failure.DNS;
-        } else if (error instanceof SSLException) {
-            return SabrLog.Failure.TLS;
-        } else if (error instanceof ConnectException) {
-            return SabrLog.Failure.CONNECT;
+        }
+        // OkHttp can wrap e.g. an EOF while reading response headers in IOException.
+        Throwable cause = error;
+        for (int depth = 0; cause != null && depth < 8; depth++) {
+            if (cause instanceof InterruptedIOException) {
+                return SabrLog.Failure.TIMEOUT;
+            } else if (cause instanceof UnknownHostException) {
+                return SabrLog.Failure.DNS;
+            } else if (cause instanceof SSLException) {
+                return SabrLog.Failure.TLS;
+            } else if (cause instanceof NoRouteToHostException) {
+                return SabrLog.Failure.NO_ROUTE;
+            } else if (cause instanceof ConnectException) {
+                return SabrLog.Failure.CONNECT;
+            } else if (cause instanceof SocketException) {
+                return SabrLog.Failure.SOCKET;
+            } else if (cause instanceof EOFException) {
+                return SabrLog.Failure.EOF;
+            } else if (cause instanceof ProtocolException) {
+                return SabrLog.Failure.PROTOCOL;
+            } else if (cause instanceof UnknownServiceException) {
+                return SabrLog.Failure.SERVICE;
+            }
+            cause = cause.getCause();
         }
         return SabrLog.Failure.IO;
     }
@@ -719,6 +765,10 @@ public final class SabrDataSource extends BaseDataSource {
     @Override
     public void close() {
         closeResponse();
+        if (trackClient != null) {
+            trackClient.connectionPool().evictAll();
+            trackClient = null;
+        }
         session = null;
         resetRoute();
         if (uri != null) {
