@@ -9,6 +9,8 @@ import java.util.ArrayDeque;
 public final class SabrBatch {
     public static final int LIMIT = 20;
     private static final ArrayDeque<Trial> HISTORY = new ArrayDeque<>();
+    static final Options AUDIO_PROBE = new Options(Speed.NORMAL, true, false, true);
+    private static boolean audioArmed;
     private static int evicted;
     @Nullable private static SabrLog attached;
     @Nullable private static SabrLog recording;
@@ -73,11 +75,27 @@ public final class SabrBatch {
         return evicted;
     }
 
+    public static synchronized boolean audioArmed() {
+        return audioArmed;
+    }
+
+    // Only the next activated audio item consumes this flag. Do not start playback,
+    // modify the current item, or count a resolver preload as a trial.
+    public static synchronized void armAudio(final boolean arm) {
+        audioArmed = arm;
+    }
+
     static synchronized void activate(@Nullable final SabrLog log) {
         if (attached != log) {
             finish();
             attached = log;
-            start();
+            if (audioArmed && log != null && log.audioOnly() && log.enabled()
+                    && !log.finished()) {
+                audioArmed = false;
+                start(AUDIO_PROBE);
+            } else {
+                start(options);
+            }
         }
     }
 
@@ -86,11 +104,11 @@ public final class SabrBatch {
             finish();
         }
         options = next;
-        start();
+        start(next);
     }
 
-    private static void start() {
-        if (options == null || attached == null || !attached.enabled() || attached.finished()) {
+    private static void start(@Nullable final Options next) {
+        if (next == null || attached == null || !attached.enabled() || attached.finished()) {
             return;
         }
         // A reattached source already contains all its earlier events. Replace its
@@ -101,7 +119,7 @@ public final class SabrBatch {
             evicted++;
         }
         recording = attached;
-        recording.configure(options);
+        recording.configure(next);
     }
 
     private static void finish() {
@@ -118,6 +136,7 @@ public final class SabrBatch {
         }
         recording = null;
         options = null;
+        audioArmed = false;
         HISTORY.clear();
         evicted = 0;
     }

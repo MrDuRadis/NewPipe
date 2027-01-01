@@ -272,6 +272,8 @@ jobs:
           import xml.etree.ElementTree as ET
 
           expected = {
+              "audioOnlyRefusalComesFromTheAudioLoader",
+              "backgroundResolverActivatesOnlyTheArmedAudioTrial",
               "preservesAacSamplesAcrossResponses",
               "playsBothTracksAndSeeksToTheSecondFragment",
               "renewsBothTracksOnceAtTheFragmentBoundary",

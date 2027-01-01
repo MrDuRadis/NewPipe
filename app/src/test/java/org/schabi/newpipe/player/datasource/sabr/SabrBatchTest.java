@@ -126,6 +126,47 @@ public final class SabrBatchTest {
     }
 
     @Test
+    public void audioProbeUsesOneActivatedAudioSourceAndKeepsTheLastReport() {
+        SabrBatch.armAudio(true);
+        final var picture = new SabrLog(null, false);
+        SabrLog.activate(picture);
+        assertTrue(SabrBatch.audioArmed());
+        assertNull(picture.plan());
+        final var sound = new SabrLog(null, true);
+        assertEquals(0, SabrBatch.size());
+        SabrLog.activate(sound);
+        SabrLog.activate(sound);
+        assertFalse(SabrBatch.audioArmed());
+        assertEquals(SabrBatch.Speed.NORMAL, sound.plan().speed);
+        assertFalse(sound.pauseDue(30000));
+        assertTrue(sound.pauseDue(90300));
+        assertFalse(sound.pauseDue(90301));
+        final var other = new SabrLog(null, true);
+        SabrLog.activate(other);
+        assertNull(other.plan());
+        assertEquals(1, SabrBatch.size());
+        assertTrue(SabrBatch.export(false).contains("audioProbe targetMs=90000 result=INCOMPLETE"));
+        SabrBatch.armAudio(true);
+        SabrBatch.clear();
+        assertFalse(SabrBatch.audioArmed());
+    }
+
+    @Test
+    public void audioProbeDoesNotPauseDirectOrDeclareASeekSuccessful() {
+        SabrBatch.armAudio(true);
+        final var direct = new SabrLog(null, true);
+        direct.selected(1);
+        SabrLog.activate(direct);
+        assertFalse(direct.pauseDue(90000));
+        assertTrue(direct.summary().contains("result=DIRECT"));
+        final var seek = new SabrLog(null, true);
+        SabrBatch.armAudio(true);
+        SabrLog.activate(seek);
+        seek.seek(0, 90000);
+        assertTrue(seek.summary().contains("result=INVALID_START_OR_TRACKS"));
+    }
+
+    @Test
     public void retainsTwentyTrialsAndReportsEveryEviction() {
         SabrBatch.configure(NORMAL);
         for (int i = 0; i < 22; i++) {

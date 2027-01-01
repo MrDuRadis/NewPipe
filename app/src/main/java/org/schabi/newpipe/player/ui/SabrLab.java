@@ -67,6 +67,18 @@ public final class SabrLab {
                         }
                     }
                 }).create();
+        final TextView audio = view.findViewById(R.id.sabr_audio_probe);
+        final boolean armed = SabrBatch.audioArmed();
+        audio.setText(armed ? R.string.sabr_audio_cancel : R.string.sabr_audio_probe);
+        audio.setOnClickListener(v -> {
+            if (SabrPlayback.isEnabled(activity)) {
+                SabrBatch.armAudio(!armed);
+                if (!armed) {
+                    Toast.makeText(activity, R.string.sabr_audio_armed, Toast.LENGTH_LONG).show();
+                }
+            }
+            dialog.dismiss();
+        });
         final View marker = view.findViewById(R.id.sabr_mark);
         if (player == null || plan == null) {
             marker.setVisibility(View.GONE);
@@ -88,7 +100,7 @@ public final class SabrLab {
             }
         });
         final View clear = view.findViewById(R.id.sabr_clear_batch);
-        clear.setEnabled(plan != null || SabrBatch.size() > 0);
+        clear.setEnabled(armed || plan != null || SabrBatch.size() > 0);
         clear.setOnClickListener(v -> new AlertDialog.Builder(activity)
                 .setMessage(R.string.sabr_clear_confirm)
                 .setNegativeButton(android.R.string.cancel, null)

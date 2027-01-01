@@ -1750,6 +1750,42 @@ public final class SabrDataSourceTest {
     }
 
     @Test
+    public void audioProbeSeparatesDeliveryFromConfirmation() throws IOException {
+        for (final int status : new int[]{1, 2, 3}) {
+            final var log = new SabrLog(null, true);
+            log.configure(SabrBatch.AUDIO_PROBE);
+            log.player(SabrLog.Event.PLAYING, 0, 3);
+            final var script = new Script(
+                    join(bytes(58, 2, 8, 2), initial(2), timedSegment(1, 0, 69892)),
+                    status == 3 ? bytes(58, 4, 8, 3, 16, 10)
+                            : join(bytes(58, 2, 8, status), timedSegment(2, 69892, 30108)));
+            final var source = source(script);
+            source.attachLog(log);
+            try {
+                source.open(spec());
+                if (status == 3) {
+                    assertThrows(SabrDataSource.ProtectionFailure.class, () -> drain(source));
+                    assertTrue(log.summary().contains("result=ATTESTATION_REQUIRED"));
+                    assertTrue(log.summary().contains("audio ATTESTATION_REQUIRED"));
+                } else {
+                    drain(source);
+                    log.progress(89000, 11000, true, false, 1, 203, -1);
+                    log.progress(90000, 10000, true, false, 1, 203, -1);
+                    assertTrue(log.summary().contains("result=OUTPUT_UNVERIFIED"));
+                    log.progress(90500, 9500, true, false, 1, 205, -1);
+                    assertTrue(log.summary().contains(status == 1
+                            ? "result=AUDIO_CONFIRMED" : "result=PROTECTION_UNCONFIRMED"));
+                }
+            } finally {
+                source.close();
+            }
+            assertEquals(2, script.requests.size());
+            assertEquals(SabrLog.Protection.UNSEEN, log.protectionReport().video());
+            assertFalse(log.protectionReport().confirmedThrough(90000));
+        }
+    }
+
+    @Test
     public void twoMinutesOfMediaAloneCannotConfirmTheTwoTracks() throws IOException {
         // Each script supplies the same 125 s. Only the explicit video status changes.
         for (final boolean confirmVideo : new boolean[]{false, true}) {

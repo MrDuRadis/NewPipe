@@ -52,6 +52,45 @@ same public video with the unchanged app on the same connection beyond the repor
 cutoff. Check seeking and background playback. Record only version, time to stall,
 selected format and outcome. Keep signed URLs, visitor data and tokens out of logs.
 
+## Checking attestation on audio alone
+
+In paired playback the first video requirement stops new requests on the
+other loader. An audio ATTESTATION_BLOCKED event cannot tell us what the
+service would have returned during ordinary audio-only playback.
+
+1. With WEB SABR enabled, open SABR lab and choose **Prepare the audio-only
+   test (90 s)**. No recording toggle or Apply step is needed. The button
+   only arms the next activated audio item. Tap the button again to cancel
+   before starting. Normal recording preferences remain separate.
+2. From the list, use **Background** on one authorized VOD longer than two
+   minutes, starting at zero. Minimizing a running video can retain a video
+   source. Do not seek. The app samples at 1× and pauses once near 90 s.
+   If a requirement or error arrives, stop there. Never replay a refused POST.
+3. Choose **Copy comparison** in SABR lab. The full batch is optional. Check
+   mode=audio, selected=SABR, videoCalls=0, startMs near zero and moved=false.
+   The probe runs in memory and pauses through the existing progress loop.
+   A late or absent sample can miss the three-second pause window.
+
+An audio ATTESTATION_REQUIRED is a real requirement on the audio-only path.
+It shows that a second loader is unnecessary for that outcome. Reaching
+90 s without confirmation remains PROTECTION_UNCONFIRMED. AUDIO_CONFIRMED
+requires explicit confirmation, selected audio through 90 s and advancing
+decoder output around the checkpoint. It cannot certify paired playback.
+DIRECT, INCOMPLETE, INVALID_START_OR_TRACKS and OUTPUT_UNVERIFIED are not
+positive results. The two-track probe keeps its independent criteria.
+
+For either playback mode the provider associates its existing streaming
+proof with the extraction using only weak references. The local check
+compares opaque bytes at selection and in the encoded request before send.
+proofPath=MATCH records equality. bodyWrite=COMPLETE requires OkHttp's
+write completion with the expected byte count. Compare proofMatches and
+verifiedWrites to calls per track. firstProofGapCall is zero if no completed
+call was observed with a gap. UNOBSERVED includes a missing or released
+sample and is inconclusive. A size mismatch, a source or body mismatch,
+and an unreadable provider value are reported separately. No proof, digest
+or visitor data enters the log. This observation does not modify requests,
+select another credential, trigger retries or establish server acceptance.
+
 ## Comparing several device trials
 
 Enable WEB SABR in **Settings → Video and audio**. Open **SABR lab** there

@@ -36,6 +36,7 @@ import com.google.android.exoplayer2.util.MimeTypes;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics;
 
 import com.google.protobuf.CodedInputStream;
 
@@ -398,6 +399,74 @@ public final class SabrMp4Test {
         audio.attachLog(log);
         video.attachLog(log);
         return SabrMediaSource.create(batches * BATCH_MS, audio, video);
+    }
+
+    @Test
+    public void audioOnlyRefusalComesFromTheAudioLoader() throws Exception {
+        final var calls = new AtomicInteger();
+        final var client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            final int index = calls.getAndIncrement();
+            final var out = new Buffer();
+            if (index == 0) {
+                write(out, 58, 2, 8, 2);
+                out.write(requestedMedia(chain.request(), true));
+            } else if (index == 1) {
+                write(out, 47, 0, 58, 4, 8, 3, 16, 10);
+            } else {
+                throw new IOException("Unexpected audio request after refusal");
+            }
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("fixture").body(ResponseBody.create(out.readByteArray(),
+                            MediaType.get("application/vnd.yt-ump"))).build();
+        }).build();
+        final var audio = new SabrDataSource(
+                "https://fixture.googlevideo.com/videoplayback?expire=200",
+                new SabrTrack("v", 42, 7, "", true, 1, "x"), new byte[]{1},
+                new byte[]{2}, client, () -> 99000L);
+        final var diagnostics = new PoTokenDiagnostics(PoTokenDiagnostics.Origin.FRESH,
+                System.nanoTime(), null);
+        SabrProofAudit.issued(diagnostics, "Ag==");
+        audio.attachProofDiagnostics(diagnostics);
+        final var log = new SabrLog(null, true);
+        log.configure(SabrBatch.AUDIO_PROBE);
+        audio.attachLog(log);
+        final var instrumentation = InstrumentationRegistry.getInstrumentation();
+        final var reference = new AtomicReference<ExoPlayer>();
+        final var failure = new AtomicReference<PlaybackException>();
+        final var done = new CountDownLatch(1);
+        try {
+            instrumentation.runOnMainSync(() -> {
+                final var player = new ExoPlayer.Builder(
+                        instrumentation.getTargetContext()).build();
+                reference.set(player);
+                player.addListener(new Player.Listener() {
+                    @Override
+                    public void onPlayerError(final PlaybackException error) {
+                        failure.set(error);
+                        done.countDown();
+                    }
+                });
+                player.setMediaSource(SabrMediaSource.create(256, audio, null));
+                player.prepare();
+                player.play();
+            });
+            assertTrue("No audio refusal", done.await(20, TimeUnit.SECONDS));
+            final var cause = SabrDataSource.ResponseFailure.find(failure.get());
+            assertTrue(cause instanceof SabrDataSource.ProtectionFailure protection
+                    && protection.isAttestationRequired());
+            assertEquals(2, calls.get());
+            assertEquals(SabrLog.Protection.REQUIRED, log.protectionReport().audio());
+            assertEquals(SabrLog.Protection.UNSEEN, log.protectionReport().video());
+            assertTrue(log.summary().contains("audioProbe targetMs=90000 result="
+                    + "ATTESTATION_REQUIRED"));
+            // The interceptor short-circuits the socket. It cannot certify a network write.
+            assertTrue(log.summary().contains("proofMatches=2 verifiedWrites=0"));
+            assertTrue(log.summary().contains("videoCalls=0"));
+        } finally {
+            if (reference.get() != null) {
+                instrumentation.runOnMainSync(() -> reference.get().release());
+            }
+        }
     }
 
     @Test

@@ -224,6 +224,32 @@ public final class SabrResolverTest {
     }
 
     @Test
+    public void backgroundResolverActivatesOnlyTheArmedAudioTrial() {
+        SabrLog.reset();
+        try {
+            final var data = new PlayerDataSource(context, null);
+            final var info = info("Ag==");
+            final var player = new AudioPlaybackResolver(context, data);
+            SabrBatch.armAudio(true);
+            final var item = tag(player.resolve(info), info);
+            assertTrue(SabrBatch.audioArmed());
+            assertEquals(0, SabrBatch.size());
+            final var log = StreamInfoTag.logOf(item);
+            SabrLog.activate(log);
+            assertFalse(SabrBatch.audioArmed());
+            assertTrue(log.pauseDue(90010));
+            SabrLog.activate(null);
+            final String result = SabrPlayback.batchReport(context, false);
+            assertTrue(result.contains("mode=audio"));
+            assertTrue(result.contains("selected=SABR"));
+            assertTrue(result.contains("audioProbe targetMs=90000 result=INCOMPLETE"));
+            assertFalse(result.contains("Ag=="));
+        } finally {
+            SabrLog.reset();
+        }
+    }
+
+    @Test
     public void exportsOnlyActivatedTrialsAndInflatesTheLab() {
         SabrLog.reset();
         try {
@@ -234,6 +260,7 @@ public final class SabrResolverTest {
                 final android.widget.Spinner speed = view.findViewById(R.id.sabr_speed);
                 assertEquals(SabrBatch.Speed.values().length, speed.getCount());
                 assertNotNull(view.findViewById(R.id.sabr_collect));
+                assertNotNull(view.findViewById(R.id.sabr_audio_probe));
             });
             SabrBatch.configure(new SabrBatch.Options(SabrBatch.Speed.NORMAL, true, true, false));
             final var data = new PlayerDataSource(context, null);

@@ -53,6 +53,10 @@
     <string name="sabr_lab">SABR lab</string>
     <string name="sabr_lab_summary">Group up to 20 playback trials. Choose speed, pauses and sampling. Copy a comparison here.</string>
     <string name="sabr_count">%1$d of %2$d trials • %3$d older trials omitted</string>
+    <string name="sabr_audio_probe">Prepare the audio-only test (90 s)</string>
+    <string name="sabr_audio_cancel">Cancel the pending audio test</string>
+    <string name="sabr_audio_armed">Ready. Choose Background on a video and start at zero.</string>
+    <string name="sabr_audio_help">One trial at 1×. Choose Background from the video menu. No video playback is needed. The player pauses near 90 s. Open this lab again to copy the comparison.</string>
     <string name="sabr_collect">Record the active and following sources</string>
     <string name="sabr_speed">Temporary speed during tests</string>
     <string name="sabr_pause30">Pause once at 30 s</string>

@@ -4,6 +4,7 @@ package org.schabi.newpipe.util.potoken
 import java.util.concurrent.CancellationException
 import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics
 import org.schabi.newpipe.extractor.services.youtube.PoTokenResult
+import org.schabi.newpipe.player.datasource.sabr.SabrProofAudit
 
 /** Only complete WEB sessions may be shared. Player requests can run in parallel. */
 internal class WebProofSessionCache(
@@ -105,6 +106,7 @@ internal class WebProofSessionCache(
             session.expiry,
             session.integrityConfig
         )
+        SabrProofAudit.issued(diagnostics, session.streamingProof)
         return PoTokenResult(session.visitorData, playerProof, session.streamingProof, diagnostics)
     }
 }

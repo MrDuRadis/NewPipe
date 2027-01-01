@@ -20,6 +20,27 @@ final class SabrCallTrace extends EventListener {
     private volatile boolean acquired;
     private volatile boolean bodySent;
     private volatile boolean webDeliveryHeaders;
+    private SabrProofAudit.Path path = SabrProofAudit.Path.UNOBSERVED;
+    private int expectedBytes = -1;
+    private volatile boolean fullWrite;
+
+    void inspect(final SabrProofAudit.Path result, final int size) {
+        path = result;
+        expectedBytes = size;
+    }
+
+    SabrProofAudit.Path path() {
+        return path;
+    }
+
+    boolean fullWrite() {
+        return fullWrite;
+    }
+
+    String proofInfo() {
+        final String write = bodySent ? "SIZE_MISMATCH" : "UNOBSERVED";
+        return " proofPath=" + path + " bodyWrite=" + (fullWrite ? "COMPLETE" : write);
+    }
 
     @Override
     public void callStart(final Call call) {
@@ -65,6 +86,7 @@ final class SabrCallTrace extends EventListener {
 
     @Override
     public void requestBodyEnd(final Call call, final long byteCount) {
+        fullWrite = expectedBytes > 0 && byteCount == expectedBytes;
         bodySent = true;
         phase = Phase.BODY_SENT;
     }

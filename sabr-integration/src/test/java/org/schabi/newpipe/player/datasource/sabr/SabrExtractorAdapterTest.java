@@ -63,11 +63,13 @@ public final class SabrExtractorAdapterTest {
     public void setup() {
         YoutubeJavaScriptPlayerManager.clearAllCaches();
         YoutubeParsingHelper.resetClientVersion();
-        YoutubeStreamExtractor.setPoTokenProvider(id ->
-                new PoTokenResult("fixture-visitor", "fixture-player", "-g==",
-                        new PoTokenDiagnostics(PoTokenDiagnostics.Origin.FRESH,
-                                System.nanoTime(), System.currentTimeMillis() + 600000,
-                                PoTokenDiagnostics.WebViewIntegrityConfig.DEFAULT_ENABLED)));
+        YoutubeStreamExtractor.setPoTokenProvider(id -> {
+            final var diagnostics = new PoTokenDiagnostics(PoTokenDiagnostics.Origin.FRESH,
+                    System.nanoTime(), System.currentTimeMillis() + 600000,
+                    PoTokenDiagnostics.WebViewIntegrityConfig.DEFAULT_ENABLED);
+            SabrProofAudit.issued(diagnostics, "-g==");
+            return new PoTokenResult("fixture-visitor", "fixture-player", "-g==", diagnostics);
+        });
         NewPipe.init(new Downloader() {
             @Override
             public Response execute(final Request request) {
@@ -277,6 +279,8 @@ public final class SabrExtractorAdapterTest {
                     try {
                         final Buffer buffer = new Buffer();
                         request.body().writeTo(buffer);
+                        // This mock has no network interceptor. Model OkHttp's write callback.
+                        request.tag(SabrCallTrace.class).requestBodyEnd(call, buffer.size());
                         bodies.add(buffer.readByteArray());
                         when(call.execute()).thenReturn(new okhttp3.Response.Builder()
                                 .request(request).protocol(Protocol.HTTP_1_1).code(200)
@@ -325,6 +329,9 @@ public final class SabrExtractorAdapterTest {
         assertEquals(SabrLog.Protection.REQUIRED, log.protectionReport().audio());
         assertEquals(SabrLog.Protection.UNSEEN, log.protectionReport().video());
         assertTrue(report.contains("firstPendingCall=2 firstConfirmedCall=0"));
+        assertTrue(report.contains("proofMatches=3 verifiedWrites=3 firstProofGapCall=0"));
+        assertTrue(report.contains("call=3 proofPath=MATCH bodyWrite=COMPLETE"));
+        assertTrue(!report.contains("-g==") && !report.contains("fixture-visitor"));
         assertTrue(report.lines().anyMatch(line -> line.contains("outcome=ATTESTATION_REQUIRED")
                 && line.contains("proofOrigin=FRESH") && line.contains("proofAgeMs=")
                 && line.contains("proofLocalRemainingMs=")

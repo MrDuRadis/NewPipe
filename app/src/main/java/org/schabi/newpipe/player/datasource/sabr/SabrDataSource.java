@@ -467,14 +467,19 @@ public final class SabrDataSource extends BaseDataSource {
         }
         final var peer = publication == null ? null : publication.peer(playerTimeMs);
         final SabrCallTrace trace = new SabrCallTrace();
+        final byte[] body = SabrWire.request(track, active.config, active.token,
+                session, playerTimeMs, peer);
+        if (log != null && log.enabled()) {
+            trace.inspect(SabrProofAudit.inspect(active.proofDiagnostics, active.token, body),
+                    body.length);
+        }
         final Request request = new Request.Builder()
                 .tag(SabrCallTrace.class, trace)
                 .url(url)
                 .headers(active.deliveryHeaders)
                 .header("Accept", UMP)
                 .header("Accept-Encoding", "identity")
-                .post(new SessionBody(SabrWire.request(track, active.config, active.token,
-                        session, playerTimeMs, peer)))
+                .post(new SessionBody(body))
                 .build();
         checkAttestation();
         final Call call = callsForOpen().newCall(request);
