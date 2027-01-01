@@ -431,3 +431,39 @@ and a 15 s target. The test checks the final request position, both selected
 tracks, zero returns to BUFFERING after READY, and natural completion.
 This exercises ExoPlayer and the Android loaders at normal speed. It does
 not contact YouTube or measure server acceptance.
+
+### Manual YouTube playback check
+
+The fork's **CI** workflow runs a short local preflight on its own SABR PR.
+It installs the debug and test APKs on a clean API 35 Google APIs emulator.
+Ordinary tests skip the dedicated probe. Pull requests cannot select live mode.
+The **SABR integration** workflow stays offline.
+
+Only run a live check where automated access is permitted under the
+[YouTube terms](https://www.youtube.com/static?template=terms) and the video
+is authorized for this test. Use a public, unrestricted, silent test VOD with
+an audio track, a video track and at least 120 seconds of content. The input
+is public workflow metadata. Never supply a private link, account or cookie.
+
+In **Actions → CI → Run workflow**, select `experiment/sabr-android` and
+supply just the 11-character video ID in `sabr_live_video_id`. If the UI
+does not show the branch input, use the GitHub CLI from an authorized account.
+
+```sh
+gh workflow run ci.yml --repo MrDuRadis/NewPipe --ref experiment/sabr-android \
+  -f sabr_live_video_id="$AUTHORIZED_TEST_VIDEO_ID"
+```
+
+A live dispatch selects only the YouTube job. It uses the app's registered
+provider and WEB resolver, with no account, direct fallback or automatic
+second attempt. A pass requires at least 90 seconds of playback, no return
+to buffering after READY, both tracks selected and new decoded audio and
+video output in the final two seconds. The offline preflight uses four
+seconds and a local media source. Its PASS cannot certify YouTube.
+
+Only a categorical result and playback position are exported by the runner.
+`NO_SABR_*` covers unsuitable sources or WEB extraction statuses.
+`HTTP_403` and `ATTESTATION_REQUIRED` are distinct from transport errors,
+`REBUFFERED` and `TRACK_STALLED`. Missing or skipped results fail the job.
+A hosted runner's network, WebView and emulator differ from a physical
+phone. A failure identifies this run's observed symptom only.

@@ -295,6 +295,13 @@ public final class SabrMp4Test {
                 new byte[]{1}, new byte[]{2}, client, () -> 99000L);
     }
 
+    /** Same data path for the probe's offline CI preflight, without a network call. */
+    public static MediaSource offlineProbeSource() throws IOException {
+        return SabrMediaSource.create(DURATION_MS,
+                continuousTrack(true, new AtomicInteger(), new AtomicLong()),
+                continuousTrack(false, new AtomicInteger(), new AtomicLong()));
+    }
+
     @Test
     public void playsBothTracksPastOneMinuteWithoutRebuffering() throws Exception {
         final var audioCalls = new AtomicInteger();
