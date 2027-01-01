@@ -29,4 +29,8 @@
     <string name="sabr_invalid">SABR · Invalid WEB session</string>
     <string name="sabr_not_vod">SABR · On-demand only</string>
     <string name="sabr_reopen">SABR · Reopen the video</string>
+    <string name="sabr_copy_log_key" translatable="false">sabr_copy_log</string>
+    <string name="sabr_copy_log">Copy SABR log</string>
+    <string name="sabr_log_summary">Keeps the last 48 events per playback in memory while enabled. Copies the last active log without video IDs, links or tokens. Turn SABR off to clear.</string>
+    <string name="sabr_log_empty">Enable WEB SABR and reopen a video first.</string>
 </resources>

@@ -54,10 +54,9 @@ public class AudioPlaybackResolver implements PlaybackResolver {
             return liveSource;
         }
 
-        final MediaSource web = SabrPlayback.resolve(context, info, audioTrack, null, null)
-                .source;
-        if (web != null) {
-            return web;
+        final var web = SabrPlayback.resolve(context, info, audioTrack, null, null);
+        if (web.source != null) {
+            return web.source;
         }
 
         final StreamCatalog direct = StreamCatalog.direct(info);
@@ -70,14 +69,14 @@ public class AudioPlaybackResolver implements PlaybackResolver {
             final int audioIndex =
                     ListHelper.getAudioFormatIndex(context, audioStreams, audioTrack);
             stream = getStreamForIndex(audioIndex, audioStreams);
-            tag = StreamInfoTag.of(info, audioStreams, audioIndex);
+            tag = StreamInfoTag.of(info, audioStreams, audioIndex).withLog(web.log);
         } else {
             final List<VideoStream> videoStreams =
                     getPlayableStreams(direct.getVideoStreams(), info.getServiceId());
             if (!videoStreams.isEmpty()) {
                 final int index = ListHelper.getDefaultResolutionIndex(context, videoStreams);
                 stream = getStreamForIndex(index, videoStreams);
-                tag = StreamInfoTag.of(info);
+                tag = StreamInfoTag.of(info).withLog(web.log);
             } else {
                 return null;
             }

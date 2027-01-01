@@ -104,7 +104,7 @@ public class VideoPlaybackResolver implements PlaybackResolver {
                 ListHelper.getAudioFormatIndex(context, audioStreamsList, audioTrack);
         final MediaItemTag tag =
                 StreamInfoTag.of(info, videoStreamsList, videoIndex, audioStreamsList,
-                        audioIndex, web.reason);
+                        audioIndex, web.reason).withLog(web.log);
         @Nullable final VideoStream video = tag.getMaybeQuality()
                 .map(MediaItemTag.Quality::getSelectedVideoStream)
                 .orElse(null);

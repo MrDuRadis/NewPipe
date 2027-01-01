@@ -28,4 +28,7 @@
     <string name="sabr_invalid">SABR · Session WEB invalide</string>
     <string name="sabr_not_vod">SABR · Vidéo à la demande uniquement</string>
     <string name="sabr_reopen">SABR · Rouvrir la vidéo</string>
+    <string name="sabr_copy_log">Copier le journal SABR</string>
+    <string name="sabr_log_summary">Garde en mémoire les 48 derniers événements par lecture. Copie le dernier journal actif sans identifiant vidéo, lien ni jeton. Désactivez SABR pour effacer le journal.</string>
+    <string name="sabr_log_empty">Activez WEB SABR et rouvrez une vidéo.</string>
 </resources>

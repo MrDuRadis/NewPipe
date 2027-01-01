@@ -2,6 +2,7 @@ package org.schabi.newpipe.player.mediaitem;
 
 import com.google.android.exoplayer2.MediaItem;
 
+import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamType;
@@ -31,11 +32,31 @@ public final class StreamInfoTag implements MediaItemTag {
     private final MediaItemTag.AudioTrack audioTrack;
     @Nullable
     private final Object extras;
+    @Nullable
+    private final SabrLog sabrLog;
+
+    @Nullable
+    public static SabrLog logOf(@Nullable final MediaItemTag tag) {
+        return tag instanceof StreamInfoTag info && info.sabrLog != null
+                && info.sabrLog.enabled() ? info.sabrLog : null;
+    }
+
+    public StreamInfoTag withLog(@Nullable final SabrLog log) {
+        return new StreamInfoTag(streamInfo, quality, audioTrack, extras, log);
+    }
 
     private StreamInfoTag(@NonNull final StreamInfo streamInfo,
                           @Nullable final MediaItemTag.Quality quality,
                           @Nullable final MediaItemTag.AudioTrack audioTrack,
                           @Nullable final Object extras) {
+        this(streamInfo, quality, audioTrack, extras, null);
+    }
+
+    private StreamInfoTag(@NonNull final StreamInfo streamInfo,
+                          @Nullable final MediaItemTag.Quality quality,
+                          @Nullable final MediaItemTag.AudioTrack audioTrack,
+                          @Nullable final Object extras, @Nullable final SabrLog log) {
+        sabrLog = log;
         this.streamInfo = streamInfo;
         this.quality = quality;
         this.audioTrack = audioTrack;
@@ -146,6 +167,6 @@ public final class StreamInfoTag implements MediaItemTag {
 
     @Override
     public StreamInfoTag withExtras(@NonNull final Object extra) {
-        return new StreamInfoTag(streamInfo, quality, audioTrack, extra);
+        return new StreamInfoTag(streamInfo, quality, audioTrack, extra, sabrLog);
     }
 }

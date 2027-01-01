@@ -292,13 +292,40 @@ public final class SabrDataSourceTest {
     @Test
     public void stopsOnDeniedContinuationWithoutRetry() throws IOException {
         final Script script = new Script(join(initial(2), segment(1, 0, 12)), null);
+        final SabrLog log = new SabrLog(null, true);
         final SabrDataSource source = source(script);
+        source.attachLog(log);
         source.open(spec());
         assertEquals("SABR HTTP 403",
                 assertThrows(IOException.class, () -> drain(source)).getMessage());
         assertThrows(IOException.class, () -> drain(source));
         assertNull(source.getUri());
         assertEquals(2, script.requests.size());
+        final String report = log.snapshot();
+        assertTrue(report.contains("audio HTTP 403"));
+        assertTrue(report.contains("audio FIRST_BYTES"));
+        assertTrue(report.contains("audio READ_FAILED"));
+        assertTrue(!report.contains("sig=") && !report.contains("googlevideo"));
+        assertTrue(!report.contains(ENDPOINT));
+    }
+
+    @Test
+    public void limitsTheLogAndInvalidatesOldItemsOnReset() {
+        final SabrLog log = new SabrLog(null, false);
+        SabrLog.activate(log);
+        assertSame(log, SabrLog.latest());
+        for (int i = 0; i < 50; i++) {
+            log.player(SabrLog.Event.READY, i, 3);
+        }
+        final String report = log.snapshot();
+        assertEquals(49, report.split("\n").length);
+        assertTrue(report.contains("dropped=2"));
+        assertTrue(!report.contains("posMs=0 "));
+        assertTrue(report.contains("posMs=49 "));
+        SabrLog.reset();
+        SabrLog.activate(log);
+        assertNull(SabrLog.latest());
+        assertEquals("", log.snapshot());
     }
 
     @Test

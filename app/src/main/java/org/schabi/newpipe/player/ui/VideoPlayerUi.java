@@ -63,6 +63,7 @@ import com.google.android.exoplayer2.video.VideoSize;
 import org.schabi.newpipe.App;
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.databinding.PlayerBinding;
+import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.resolver.SabrPlayback;
 import org.schabi.newpipe.player.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
@@ -77,6 +78,7 @@ import org.schabi.newpipe.player.gesture.BasePlayerGestureListener;
 import org.schabi.newpipe.player.gesture.DisplayPortion;
 import org.schabi.newpipe.player.helper.PlayerHelper;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
+import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
 import org.schabi.newpipe.player.playback.SurfaceHolderCallback;
 import org.schabi.newpipe.player.playqueue.PlayQueue;
 import org.schabi.newpipe.player.playqueue.PlayQueueItem;
@@ -1158,6 +1160,20 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
         }
         VideoQualityMenu.populate(qualityPopupMenu.getMenu(), POPUP_MENU_ID_QUALITY,
                 player.getCurrentMetadata(), SabrPlayback.isEnabled(context));
+        final var log = StreamInfoTag.logOf(player.getCurrentMetadata());
+        if (log != null && SabrPlayback.isEnabled(context)) {
+            qualityPopupMenu.getMenu().add(Menu.NONE, Menu.NONE, Menu.NONE, R.string.sabr_copy_log)
+                    .setOnMenuItemClickListener(item -> {
+                        if (!player.exoPlayerIsNull()
+                                && log == StreamInfoTag.logOf(player.getCurrentMetadata())) {
+                            log.player(SabrLog.Event.SNAPSHOT,
+                                    player.getExoPlayer().getCurrentPosition(),
+                                    player.getExoPlayer().getPlaybackState());
+                        }
+                        SabrPlayback.copyLog(context, log);
+                        return true;
+                    });
+        }
         qualityPopupMenu.setOnMenuItemClickListener(this);
         qualityPopupMenu.setOnDismissListener(this);
 

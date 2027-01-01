@@ -55,6 +55,8 @@ public final class SabrDataSource extends BaseDataSource {
     private SabrDataSource active = this;
     private SabrSession session;
     private long requestNumber;
+    @Nullable private SabrLog log;
+    private boolean firstBytes;
     private volatile CountDownLatch cancelled;
     @Nullable private volatile Call pending;
     @Nullable private Response response;
@@ -100,6 +102,7 @@ public final class SabrDataSource extends BaseDataSource {
         super(true);
         this.durationMs = durationMs;
         this.renewal = renewal;
+        log = template.log;
         calls = template.calls;
         track = template.track;
         endpoint = template.endpoint;
@@ -107,6 +110,16 @@ public final class SabrDataSource extends BaseDataSource {
         nowMs = template.nowMs;
         config = template.config;
         token = template.token;
+    }
+
+    void attachLog(@Nullable final SabrLog itemLog) {
+        log = itemLog;
+    }
+
+    private void record(final SabrLog.Event event, final long value) {
+        if (log != null) {
+            log.track(track.audio, event, value);
+        }
     }
 
     SabrDataSource forPlayback(final long lengthMs) {
@@ -185,6 +198,7 @@ public final class SabrDataSource extends BaseDataSource {
             if (renewal == null || active != this || track.lastModified <= 0) {
                 throw new ExpiredSessionException();
             }
+            record(SabrLog.Event.RENEW, requestNumber);
             final SabrDataSource fresh = renewal.replacement(track.audio);
             checkCancelled();
             if (!fresh.replaces(this)) {
@@ -207,13 +221,16 @@ public final class SabrDataSource extends BaseDataSource {
         final Call call = active.calls.newCall(request);
         pending = call;
         checkCancelled();
+        record(SabrLog.Event.REQUEST, requestNumber);
         response = call.execute();
+        record(SabrLog.Event.HTTP, response.code());
         checkCancelled();
         if (response.code() != 200) {
             throw new IOException("SABR HTTP " + response.code());
         }
         final MediaType type = response.body().contentType();
         if (type == null || !UMP.equalsIgnoreCase(type.type() + "/" + type.subtype())) {
+            record(SabrLog.Event.BAD_TYPE, requestNumber);
             throw new IOException("Unexpected SABR response type");
         }
         reader = new UmpTrackReader(response.body().byteStream(), track, session);
@@ -277,6 +294,8 @@ public final class SabrDataSource extends BaseDataSource {
         }
         cancelled = new CountDownLatch(1);
         session = new SabrSession(track, spec.position);
+        firstBytes = false;
+        record(SabrLog.Event.OPEN, spec.position);
         requestNumber = 0;
         transferInitializing(spec);
         try {
@@ -285,6 +304,7 @@ public final class SabrDataSource extends BaseDataSource {
             transferStarted(spec);
             return C.LENGTH_UNSET;
         } catch (final IOException | RuntimeException error) {
+            record(SabrLog.Event.OPEN_FAILED, requestNumber);
             close();
             throw error;
         }
@@ -301,6 +321,10 @@ public final class SabrDataSource extends BaseDataSource {
                 checkCancelled();
                 final int count = reader.read(buffer, offset, length);
                 if (count > 0) {
+                    if (!firstBytes) {
+                        record(SabrLog.Event.FIRST_BYTES, count);
+                        firstBytes = true;
+                    }
                     bytesTransferred(count);
                 }
                 if (count != C.RESULT_END_OF_INPUT || session.complete()) {
@@ -309,6 +333,7 @@ public final class SabrDataSource extends BaseDataSource {
                 nextResponse();
             }
         } catch (final IOException | RuntimeException error) {
+            record(SabrLog.Event.READ_FAILED, requestNumber);
             close();
             throw error;
         }
