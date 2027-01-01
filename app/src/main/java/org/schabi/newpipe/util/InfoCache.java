@@ -134,7 +134,11 @@ public final class InfoCache {
         }
     }
 
-    /** Re-resolve a service's stream entries after a playback preference changes. */
+    /**
+     * Re-resolve a service's stream entries after a playback preference changes.
+     *
+     * @param serviceId the service whose cached streams are no longer valid
+     */
     public void removeStreamInfo(final int serviceId) {
         final String prefix = keyOf(serviceId, "", Type.STREAM);
         synchronized (LRU_CACHE) {
