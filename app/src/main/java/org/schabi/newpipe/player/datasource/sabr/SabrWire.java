@@ -165,23 +165,33 @@ final class SabrWire {
         }
     }
 
-    static void checkProtection(final byte[] bytes) throws IOException {
-        boolean confirmed = false;
+    enum ProtectionStatus {
+        CONFIRMED, PENDING
+    }
+
+    static ProtectionStatus protectionStatus(final byte[] bytes) throws IOException {
+        ProtectionStatus status = null;
         final CodedInputStream input = CodedInputStream.newInstance(bytes);
         while (!input.isAtEnd()) {
             final int tag = input.readTag();
             if (tag == 8) {
-                confirmed = true;
-                if (input.readInt32() != 1) {
-                    throw new IOException("SABR access not confirmed");
+                if (status != null) {
+                    throw new IOException("Duplicate SABR protection status");
                 }
+                // Pending is not a confirmation or a request to renew credentials.
+                status = switch (input.readInt32()) {
+                    case 1 -> ProtectionStatus.CONFIRMED;
+                    case 2 -> ProtectionStatus.PENDING;
+                    default -> throw new IOException("SABR access not confirmed");
+                };
             } else {
                 skip(input, tag);
             }
         }
-        if (!confirmed) {
+        if (status == null) {
             throw new IOException("Missing SABR protection status");
         }
+        return status;
     }
 
     static void skip(final CodedInputStream input, final int tag) throws IOException {

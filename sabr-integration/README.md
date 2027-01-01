@@ -214,7 +214,15 @@ independent `protection=STREAM_PROTECTION(status=... maxRetries=...)` field.
 The latter is retained even if the bounded ordinary control sample fills.
 No video identifier, token or opaque policy bytes are logged.
 `PROTECTION_UNCONFIRMED` identifies a terminal unconfirmed or malformed
-protection record. Only the previously supported status (1) is accepted;
-unknown and non-confirmed statuses stop without automatic retry, session
-renewal or direct-source recovery. These changes do not perform or bypass
-attestation, and a 200 response alone is not proof of authorized media.
+protection record. Status 1 denotes confirmation; status 2 is a distinct
+pending state. A pending state can accompany media provisionally supplied
+by the server; such media must still pass every format and segment check.
+A completed pending response is identified as `COMPLETE_PENDING`.
+A control-only pending response can continue only on an explicit positive
+server backoff (`PROTECTION_PENDING_WAIT`), subject to the existing wait
+budget. Without complete media or an explicit wait, it is terminal
+(`PROTECTION_PENDING_NO_COMPLETE_MEDIA`). A pending state survives response
+boundaries and cannot renew expired credentials. Status 3, unknown,
+duplicate or malformed statuses stop immediately without automatic retry,
+session renewal or direct-source recovery. No proof is fabricated and no
+status is rewritten. A 200 response alone is not proof of authorized media.

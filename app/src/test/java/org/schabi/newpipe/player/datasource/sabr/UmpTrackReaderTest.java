@@ -67,7 +67,8 @@ public final class UmpTrackReaderTest {
 
     @Test
     public void missingOrMalformedProtectionIsTerminal() {
-        for (final int[] payload : new int[][]{{58, 0}, {58, 1, 8}, {58, 2, 8}}) {
+        for (final int[] payload : new int[][]{
+                {58, 0}, {58, 1, 8}, {58, 2, 8}, {58, 4, 8, 1, 8, 2}}) {
             final UmpTrackReader source = reader(payload);
             assertThrows(UmpTrackReader.ProtectionException.class, () -> drain(source));
             assertTrue(source.diagnostics().contains("outcome=PROTECTION_UNCONFIRMED"));

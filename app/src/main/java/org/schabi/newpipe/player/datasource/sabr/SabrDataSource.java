@@ -243,7 +243,7 @@ public final class SabrDataSource extends BaseDataSource {
         }
     }
 
-    /** A protection status must be confirmed before consuming protected media. */
+    /** A refused or stalled protection response must not trigger automatic recovery. */
     public static final class ProtectionFailure extends ResponseFailure {
         ProtectionFailure(final Throwable cause) {
             super("SABR stream protection not confirmed", null, 200, cause);
@@ -277,6 +277,9 @@ public final class SabrDataSource extends BaseDataSource {
         // Recheck after each server backoff and each seek, before creating the HTTP call.
         checkCancelled();
         if (active.expired()) {
+            if (session.protectionPending()) {
+                throw new ProtectionFailure(new ExpiredSessionException());
+            }
             if (session.waitingForProgress()) {
                 throw new ControlFailure(new ExpiredSessionException());
             }
@@ -497,7 +500,17 @@ public final class SabrDataSource extends BaseDataSource {
             record(SabrLog.Event.READ_FAILED, requestNumber);
             close();
             throw new IncompleteTrackException(opening, error);
-        } catch (final IOException | RuntimeException error) {
+        } catch (final IOException error) {
+            // Do not turn a stalled pending session into a fresh automatic playback attempt.
+            final boolean pendingProtection = session != null && session.protectionPending();
+            record(SabrLog.Event.READ_FAILED, requestNumber);
+            close();
+            if (pendingProtection && !(error instanceof ResponseFailure)
+                    && !(error instanceof InterruptedIOException)) {
+                throw new ProtectionFailure(error);
+            }
+            throw error;
+        } catch (final RuntimeException error) {
             record(SabrLog.Event.READ_FAILED, requestNumber);
             close();
             throw error;

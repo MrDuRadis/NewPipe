@@ -31,6 +31,7 @@ final class SabrSession {
     private int controlWaits;
     private int controlWaitMs;
     private boolean policySeen;
+    private boolean protectionPending;
     private long lastModified = -1;
     private SabrWire.Header pending;
 
@@ -128,6 +129,14 @@ final class SabrSession {
         }
         controlWaits++;
         controlWaitMs += delayMs;
+    }
+
+    boolean protectionPending() {
+        return protectionPending;
+    }
+
+    void protectionPending(final boolean value) {
+        protectionPending = value;
     }
 
     boolean waitingForProgress() {
@@ -261,6 +270,7 @@ final class SabrSession {
         cookie = null;
         beginResponse();
         contexts.clear();
+        protectionPending = false;
         controlWaits = 0;
         controlWaitMs = 0;
     }

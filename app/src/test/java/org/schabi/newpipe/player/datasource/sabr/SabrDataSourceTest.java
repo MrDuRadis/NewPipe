@@ -410,7 +410,7 @@ public final class SabrDataSourceTest {
 
     @Test
     public void reportsProtectionStatusAfterWaitWithoutRetryOrFallback() throws IOException {
-        for (final int status : new int[]{0, 2, 3, 99}) {
+        for (final int status : new int[]{0, 3, 99}) {
             final var script = new Script(bytes(35, 2, 32, 1),
                     join(bytes(47, 13, 26, 9, 'p', 'r', 'i', 'v', 'a', 't', 'e', 'i', 'd', 32, 12,
                                     58, 4, 8, status, 16, 0),
@@ -435,6 +435,100 @@ public final class SabrDataSourceTest {
             assertFalse(report.contains("privateid"));
             assertFalse(report.contains("FIRST_BYTES"));
         }
+    }
+
+    @Test
+    public void processesOnlyMediaSuppliedInPendingResponseAndStopsOnRequired()
+            throws IOException {
+        final var script = new Script(bytes(35, 2, 32, 1),
+                join(bytes(58, 2, 8, 2), initial(2), segment(1, 0, 12)),
+                join(bytes(58, 2, 8, 3), segment(2, 10, 99)));
+        final var log = new SabrLog(null, true);
+        final var source = source(script);
+        source.attachLog(log);
+        source.open(spec());
+        final byte[] data = new byte[1];
+        assertEquals(1, source.read(data, 0, 1));
+        assertEquals(11, data[0]);
+        assertEquals(1, source.read(data, 0, 1));
+        assertEquals(12, data[0]);
+        final var failure = assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> source.read(data, 0, 1));
+        assertFalse(failure.isOpeningOf(log));
+        assertEquals(12, data[0]);
+        assertEquals(3, script.requests.size());
+        assertNull(source.getUri());
+        final String report = log.snapshot();
+        assertTrue(report.contains("outcome=COMPLETE_PENDING"));
+        assertTrue(report.contains("STREAM_PROTECTION(status=2 maxRetries=absent)"));
+        assertTrue(report.contains("outcome=PROTECTION_UNCONFIRMED"));
+        assertTrue(report.contains("STREAM_PROTECTION(status=3 maxRetries=absent)"));
+    }
+
+    @Test
+    public void pendingResponseWithoutMediaOrServerWaitDoesNotReplay() throws IOException {
+        final var script = new Script(bytes(47, 0, 58, 2, 8, 2));
+        final var log = new SabrLog(null, true);
+        final var source = source(script);
+        source.attachLog(log);
+        source.open(spec());
+        final var failure = assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> drain(source));
+        assertFalse(failure.isOpeningOf(log));
+        assertEquals(1, script.requests.size());
+        assertNull(source.getUri());
+        assertTrue(log.snapshot().contains("outcome=PROTECTION_PENDING_NO_COMPLETE_MEDIA"));
+        assertFalse(log.snapshot().contains("FIRST_BYTES"));
+    }
+
+    @Test
+    public void pendingWithExplicitWaitCanBeConfirmedInSameSession() throws IOException {
+        final var script = new Script(bytes(47, 0, 58, 2, 8, 2, 35, 2, 32, 1),
+                join(bytes(58, 2, 8, 1), initial(1), segment(1, 0, 12)));
+        final var log = new SabrLog(null, true);
+        final var source = source(script);
+        source.attachLog(log);
+        source.open(spec());
+        assertArrayEquals(bytes(11, 12), drain(source));
+        source.close();
+        assertEquals(2, script.requests.size());
+        assertTrue(log.snapshot().contains("outcome=PROTECTION_PENDING_WAIT"));
+        assertTrue(log.snapshot().contains("SESSION_DELAY_MS 1"));
+        assertTrue(log.snapshot().contains("STREAM_PROTECTION(status=1 maxRetries=absent)"));
+        assertTrue(log.snapshot().contains("protectionPending=false"));
+    }
+
+    @Test
+    public void pendingProtectionSurvivesResponseWithoutNewStatus() throws IOException {
+        final var script = new Script(join(bytes(58, 2, 8, 2), initial(1)), bytes(35, 0));
+        final var log = new SabrLog(null, true);
+        final var source = source(script);
+        source.attachLog(log);
+        source.open(spec());
+        final var failure = assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> drain(source));
+        assertFalse(failure.isOpeningOf(log));
+        assertEquals(2, script.requests.size());
+        assertTrue(log.snapshot().contains("outcome=PROTECTION_PENDING_NO_COMPLETE_MEDIA"));
+        assertTrue(log.snapshot().contains("protection=- protectionPending=true"));
+    }
+
+    @Test
+    public void pendingProtectionDoesNotRenewExpiredSession() throws IOException {
+        final AtomicLong clock = new AtomicLong(99999);
+        final var script = new Script(join(bytes(58, 2, 8, 2), versionedStart()));
+        final var original = versioned(script, 7, 100, clock);
+        final var renewal = new SabrRenewal(new SabrRenewal.Tracks(original, null), () -> {
+            throw new AssertionError("Unexpected renewal while protection is pending");
+        });
+        final var source = original.forPlayback(20, renewal);
+        source.open(spec());
+        assertEquals(1, source.read(new byte[1], 0, 1));
+        assertEquals(1, source.read(new byte[1], 0, 1));
+        clock.incrementAndGet();
+        assertThrows(SabrDataSource.ProtectionFailure.class, () -> drain(source));
+        assertEquals(1, script.requests.size());
+        assertNull(source.getUri());
     }
 
     @Test
