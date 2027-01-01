@@ -90,6 +90,7 @@ public class VideoPlaybackResolver implements PlaybackResolver {
 
         // Create video stream source
         final StreamCatalog direct = StreamCatalog.direct(info);
+        web.resolvingDirect(direct);
         final List<VideoStream> videoStreamsList = ListHelper.getSortedStreamVideosList(context,
                 getPlayableStreams(direct.getVideoStreams(), info.getServiceId()),
                 getPlayableStreams(direct.getVideoOnlyStreams(), info.getServiceId()), false, true);

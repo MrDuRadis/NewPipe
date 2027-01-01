@@ -217,6 +217,34 @@ public final class SabrResolverTest {
         assertNull(SabrPlayback.resolve(context, missing, null, null, null).log);
     }
 
+    @Test
+    public void describesPreparationFailureBeforeAnyMediaRequest() {
+        final var report = new WebSabrSession.Report(WebSabrSession.Status.URL_PREPARATION_FAILED,
+                WebSabrSession.Preparation.PLAYER_ERROR, 731, 16);
+        final var info = new StreamInfo(YouTube.getServiceId(), URL, URL, StreamType.VIDEO_STREAM,
+                "abcdefghijk", "Fixture", 0) {
+            @Override
+            public WebSabrSession.Report getStreamDiagnostics() {
+                return report;
+            }
+        };
+        info.setStreams(List.of(directVideo()));
+        final var player = videoPlayer(new PlayerDataSource(context, null));
+        final var item = player.resolve(info).getMediaItem();
+        assertEquals(URL, item.localConfiguration.uri.toString());
+        final var log = StreamInfoTag.logOf(MediaItemTag.from(item).get());
+        log.snapshotPlayer(5502, 3, 12000, true, true, false);
+        final String text = SabrPlayback.report(context, log);
+        assertTrue(text.contains("fallback=sabr_web_url_preparation_failed"));
+        assertTrue(text.contains("selected=direct initial=direct requests=0 denied403=0"));
+        assertTrue(text.contains("extractor WEB webMs=731 preparation=PLAYER_ERROR prepareMs=16"));
+        assertTrue(text.contains("DIRECT_OPTIONS audio=0 muxed=1 videoOnly=0"));
+        assertTrue(text.contains("DIRECT_RESOLVE"));
+        assertTrue(text.contains("bufferedMs=12000 playWhenReady=true playing=true loading=false"));
+        assertFalse(text.contains("abcdefghijk"));
+        assertFalse(text.contains(URL));
+    }
+
     private static UriMuxedStream directVideo() {
         final var muxedVideo = new BaseVideoStreamImpl(null, null, null, false,
                 VideoMediaFormat.MP4, BaseVideoStream.ProjectionType.RECTANGULAR,
@@ -254,7 +282,7 @@ public final class SabrResolverTest {
         assertEquals(URL, direct.getMediaItem().localConfiguration.uri.toString());
         final var report = SabrPlayback.report(context, log);
         assertTrue(report.contains("selected=direct"));
-        assertTrue(report.startsWith("NewPipe SABR log v2 "));
+        assertTrue(report.startsWith("NewPipe SABR log v3 "));
         assertTrue(report.contains("selected=direct initial=SABR"));
         assertTrue(report.contains("DIRECT_OPTIONS audio=0 muxed=1 videoOnly=0"));
         assertTrue(report.contains("DIRECT_FALLBACK posMs=5307 code=403"));

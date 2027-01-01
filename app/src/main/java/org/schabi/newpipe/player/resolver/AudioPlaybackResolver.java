@@ -67,6 +67,7 @@ public class AudioPlaybackResolver implements PlaybackResolver {
         }
 
         final StreamCatalog direct = StreamCatalog.direct(info);
+        web.resolvingDirect(direct);
         final List<AudioStream> audioStreams =
                 getFilteredAudioStreams(context, direct.getAudioStreams());
         final Stream stream;
