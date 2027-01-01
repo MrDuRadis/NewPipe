@@ -104,7 +104,7 @@ jobs:
           arch: ${{ matrix.arch }}
           script: ./gradlew connectedCheck --stacktrace
 
-      - name: Verify the two SABR playback tests on this fork
+      - name: Verify the SABR playback tests on this fork
         if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
         run: |
           python3 - <<'PY'
@@ -114,6 +114,7 @@ jobs:
           expected = {
               "preservesAacSamplesAcrossResponses",
               "playsBothTracksAndSeeksToTheSecondFragment",
+              "renewsBothTracksOnceAtTheFragmentBoundary",
           }
           found = set()
           for report in pathlib.Path("app/build/outputs").rglob("TEST-*.xml"):

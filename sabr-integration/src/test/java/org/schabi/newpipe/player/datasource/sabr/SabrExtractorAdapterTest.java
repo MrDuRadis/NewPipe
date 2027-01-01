@@ -7,6 +7,7 @@ package org.schabi.newpipe.player.datasource.sabr;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.schabi.newpipe.extractor.ServiceList.YouTube;
@@ -88,7 +89,8 @@ public final class SabrExtractorAdapterTest {
                  "streamingData":{%s"adaptiveFormats":[
                     {"itag":140,"mimeType":"audio/mp4","lastModified":"7",
                      "url":"https://r1.googlevideo.com/videoplayback?itag=140"},
-                    {"itag":137,"mimeType":"video/mp4","width":1920,"height":1080}]},
+                    {"itag":137,"mimeType":"video/mp4","width":1920,"height":1080,
+                     "lastModified":"8"}]},
                  "playerConfig":{"mediaCommonConfig":{"mediaUstreamerRequestConfig":{
                     "videoPlaybackUstreamerConfig":"_w=="}}}}
                 """.formatted(VIDEO, extra);
@@ -168,5 +170,22 @@ public final class SabrExtractorAdapterTest {
         final YoutubeBaseDemuxedStream other = audio(extract());
         assertThrows(IOException.class,
                 () -> SabrExtractorAdapter.openTrack(VIDEO, original, other));
+    }
+
+    @Test
+    public void reextractsTheSameTwoTracksWithTheRegisteredProvider() throws Exception {
+        final YoutubeSabrStream initial = extract();
+        final YoutubeBaseDemuxedStream video =
+                (YoutubeBaseDemuxedStream) initial.getDemuxedVideoStreams().get(0);
+        final SabrRenewal.Tracks renewed = SabrExtractorAdapter.refresh(
+                VIDEO, audio(initial).getItag(), video.getItag());
+        assertTrue(renewed.audio.pairsWith(renewed.video));
+    }
+
+    @Test
+    public void missingRequestedTrackFailsTheEntireSelection() throws Exception {
+        final YoutubeSabrStream initial = extract();
+        assertThrows(IOException.class, () -> SabrExtractorAdapter.refresh(
+                VIDEO, audio(initial).getItag(), audio(initial).getItag()));
     }
 }

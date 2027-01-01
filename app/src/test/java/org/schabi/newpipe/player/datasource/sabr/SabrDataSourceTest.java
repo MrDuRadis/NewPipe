@@ -39,6 +39,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import okhttp3.Call;
@@ -496,6 +497,127 @@ public final class SabrDataSourceTest {
             }
         } finally {
             source.close();
+        }
+    }
+
+    private static SabrDataSource versioned(final Script script, final long version,
+                                             final int expiry, final AtomicLong clock)
+            throws IOException {
+        return new SabrDataSource(ENDPOINT + "&expire=" + expiry,
+                new SabrTrack("v", 42, version, "", true, 1, "x"),
+                bytes(expiry), bytes(expiry + 1), script, clock::get);
+    }
+
+    private static byte[] versionedStart() {
+        return bytes(42, 11, 10, 1, 'v', 18, 4, 8, 42, 16, 7, 32, 2,
+                20, 13, 8, 1, 18, 1, 'v', 24, 42, 32, 7, 64, 1, 112, 1,
+                21, 2, 1, 11, 22, 1, 1,
+                20, 17, 8, 2, 18, 1, 'v', 24, 42, 32, 7, 72, 1, 88, 0, 96, 10, 112, 1,
+                21, 2, 2, 12, 22, 1, 2, 35, 3, 58, 1, 77);
+    }
+
+    @Test
+    public void renewsAtConfirmedBoundaryWithoutLeakingTheOldCookie() throws IOException {
+        final AtomicLong clock = new AtomicLong(99000);
+        final Script first = new Script(versionedStart());
+        final Script second = new Script(bytes(
+                20, 17, 8, 2, 18, 1, 'v', 24, 42, 32, 7, 72, 2, 88, 10, 96, 10, 112, 1,
+                21, 2, 2, 13, 22, 1, 2));
+        final SabrDataSource original = versioned(first, 7, 100, clock);
+        final AtomicInteger attempts = new AtomicInteger();
+        final SabrRenewal renewal = new SabrRenewal(new SabrRenewal.Tracks(original, null), () -> {
+            attempts.incrementAndGet();
+            return new SabrRenewal.Tracks(versioned(second, 7, 110, clock), null);
+        });
+        final SabrDataSource source = original.forPlayback(20, renewal);
+        source.open(spec());
+        final byte[] buffer = new byte[2];
+        assertEquals(1, source.read(buffer, 0, 1));
+        assertEquals(1, source.read(buffer, 1, 1));
+        assertArrayEquals(bytes(11, 12), buffer);
+        clock.set(100000);
+        assertArrayEquals(bytes(13), drain(source));
+        source.close();
+        assertEquals(1, first.requests.size());
+        assertEquals(1, second.requests.size());
+        assertEquals(ENDPOINT + "&expire=110&rn=0", second.requests.get(0).url().toString());
+        // Retain the completed range, use only the replacement config and token, drop cookie 77.
+        assertArrayEquals(bytes(
+                10, 6, 224, 1, 10, 192, 2, 1,
+                18, 4, 8, 42, 16, 7,
+                26, 23, 10, 4, 8, 42, 16, 7, 16, 0, 24, 10, 32, 1, 40, 1,
+                50, 7, 8, 0, 16, 10, 24, 232, 7,
+                42, 1, 110, 130, 1, 4, 8, 42, 16, 7,
+                154, 1, 12, 10, 7, 128, 1, 1, 138, 1, 1, 'x', 18, 1, 111), second.body(0));
+        clock.set(110000);
+        assertThrows(SabrDataSource.ExpiredSessionException.class, () -> source.open(spec()));
+        assertEquals(1, attempts.get());
+    }
+
+    @Test
+    public void refusesChangedOrStaleReplacementsBeforeAnyNetworkCall() throws IOException {
+        final AtomicLong clock = new AtomicLong(100000);
+        final SabrDataSource old = versioned(new Script(), 7, 100, clock);
+        for (final SabrDataSource invalid : new SabrDataSource[]{
+                versioned(new Script(), 8, 110, clock),
+                versioned(new Script(), 7, 100, clock)}) {
+            final AtomicInteger attempts = new AtomicInteger();
+            final SabrRenewal renewal = new SabrRenewal(new SabrRenewal.Tracks(old, null), () -> {
+                attempts.incrementAndGet();
+                return new SabrRenewal.Tracks(invalid, null);
+            });
+            for (int i = 0; i < 2; i++) {
+                final SabrDataSource loader = old.forPlayback(20, renewal);
+                assertThrows(IOException.class, () -> loader.open(spec()));
+            }
+            assertEquals(1, attempts.get());
+        }
+    }
+
+    @Test
+    public void denialDoesNotTriggerRenewal() throws IOException {
+        final SabrDataSource old = versioned(new Script((byte[]) null), 7, 100,
+                new AtomicLong(99000));
+        final SabrRenewal renewal = new SabrRenewal(new SabrRenewal.Tracks(old, null), () -> {
+            throw new AssertionError("Unexpected renewal");
+        });
+        final SabrDataSource loader = old.forPlayback(20, renewal);
+        assertEquals("SABR HTTP 403",
+                assertThrows(IOException.class, () -> loader.open(spec())).getMessage());
+    }
+
+    @Test
+    public void twoConcurrentLoadersShareOneRenewal() throws Exception {
+        final AtomicLong clock = new AtomicLong(100000);
+        final SabrDataSource audio = versioned(new Script(), 7, 100, clock);
+        final SabrTrack picture = new SabrTrack("v", 43, 8, "", false, 1, "x");
+        final SabrDataSource video = new SabrDataSource(ENDPOINT + "&expire=100",
+                picture, bytes(100), bytes(101), new Script(), clock::get);
+        final SabrDataSource nextAudio = versioned(new Script(), 7, 110, clock);
+        final SabrDataSource nextVideo = new SabrDataSource(ENDPOINT + "&expire=110",
+                picture, bytes(110), bytes(111), new Script(), clock::get);
+        final AtomicInteger attempts = new AtomicInteger();
+        final CountDownLatch started = new CountDownLatch(2);
+        final SabrRenewal renewal = new SabrRenewal(new SabrRenewal.Tracks(audio, video), () -> {
+            attempts.incrementAndGet();
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            return new SabrRenewal.Tracks(nextAudio, nextVideo);
+        });
+        final ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            final Future<SabrDataSource> a = executor.submit(() -> {
+                started.countDown();
+                return renewal.replacement(true);
+            });
+            final Future<SabrDataSource> v = executor.submit(() -> {
+                started.countDown();
+                return renewal.replacement(false);
+            });
+            assertSame(nextAudio, a.get(10, TimeUnit.SECONDS));
+            assertSame(nextVideo, v.get(10, TimeUnit.SECONDS));
+            assertEquals(1, attempts.get());
+        } finally {
+            executor.shutdownNow();
         }
     }
 }

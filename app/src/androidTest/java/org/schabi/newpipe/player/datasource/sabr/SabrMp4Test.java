@@ -114,7 +114,7 @@ public final class SabrMp4Test {
     private static void segment(final Buffer output, final int itag, final int number,
                                 final byte[] mp4, final int start, final int length) {
         final Buffer header = new Buffer();
-        write(header, 8, 1, 18, 1, 'v', 24, itag);
+        write(header, 8, 1, 18, 1, 'v', 24, itag, 32, 7);
         if (number == 0) {
             write(header, 64, 1);
         } else {
@@ -152,7 +152,7 @@ public final class SabrMp4Test {
         final int second = audio ? 816 : 888;
         final Buffer output = new Buffer();
         if (init) {
-            write(output, 42, 9, 10, 1, 'v', 18, 2, 8, itag, 32, 2);
+            write(output, 42, 11, 10, 1, 'v', 18, 4, 8, itag, 16, 7, 32, 2);
             segment(output, itag, 0, mp4, 0, first);
         }
         final int start = index == 0 ? first : second;
@@ -161,7 +161,8 @@ public final class SabrMp4Test {
         return output.readByteArray();
     }
 
-    private static long requestedTime(final okhttp3.Request request) throws IOException {
+    private static byte[] requestedMedia(final okhttp3.Request request, final boolean audio)
+            throws IOException {
         final Buffer buffer = new Buffer();
         request.body().writeTo(buffer);
         final CodedInputStream input = CodedInputStream.newInstance(buffer.readByteArray());
@@ -172,25 +173,35 @@ public final class SabrMp4Test {
         if (state.readTag() != 224) {
             throw new IOException("Missing player time");
         }
-        return state.readInt64();
+        final long time = state.readInt64();
+        if (time < 0 || time >= 256) {
+            throw new IOException("Unexpected fixture position");
+        }
+        // Initialization is needed only if no initialized format was sent in field 2.
+        return response(audio, input.readTag() != 18, time < 128 ? 0 : 1);
     }
 
     private static SabrDataSource fixture(final boolean audio, final AtomicInteger calls)
             throws IOException {
+        return fixture(audio, calls, 200);
+    }
+
+    private static SabrDataSource fixture(final boolean audio, final AtomicInteger calls,
+                                          final int expiry) throws IOException {
         final OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
-            final long time = requestedTime(chain.request());
-            if (time < 0 || time >= 256 || calls.incrementAndGet() > 8) {
+            if (calls.incrementAndGet() > 8) {
                 throw new IOException("Unexpected fixture request");
             }
-            final boolean init = "0".equals(chain.request().url().queryParameter("rn"));
-            final byte[] media = response(audio, init, time < 128 ? 0 : 1);
+            final byte[] media = requestedMedia(chain.request(), audio);
             return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                     .code(200).message("fixture").body(ResponseBody.create(media,
                             MediaType.get("application/vnd.yt-ump"))).build();
         }).build();
-        return new SabrDataSource("https://fixture.googlevideo.com/videoplayback",
-                new SabrTrack("v", audio ? 42 : 43, 0, "", audio, 1, "x"),
-                new byte[]{1}, new byte[]{2}, client);
+        final String endpoint = "https://fixture.googlevideo.com/videoplayback?expire=" + expiry;
+        return new SabrDataSource(endpoint,
+                new SabrTrack("v", audio ? 42 : 43, 7, "", audio, 1, "x"),
+                new byte[]{1}, new byte[]{(byte) expiry}, client,
+                () -> calls.get() == 0 ? 99000L : 100000L);
     }
 
     @Test
@@ -246,11 +257,27 @@ public final class SabrMp4Test {
 
     @Test
     public void playsBothTracksAndSeeksToTheSecondFragment() throws Exception {
+        play(false);
+    }
+
+    @Test
+    public void renewsBothTracksOnceAtTheFragmentBoundary() throws Exception {
+        play(true);
+    }
+
+    private static void play(final boolean expire) throws Exception {
         final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         final AtomicInteger audioCalls = new AtomicInteger();
         final AtomicInteger videoCalls = new AtomicInteger();
-        final MediaSource source = SabrMediaSource.create(256,
-                fixture(true, audioCalls), fixture(false, videoCalls));
+        final AtomicInteger refreshes = new AtomicInteger();
+        final int expiry = expire ? 100 : 200;
+        final SabrDataSource audio = fixture(true, audioCalls, expiry);
+        final SabrDataSource video = fixture(false, videoCalls, expiry);
+        final SabrRenewal renewal = new SabrRenewal(new SabrRenewal.Tracks(audio, video), () -> {
+            refreshes.incrementAndGet();
+            return new SabrRenewal.Tracks(fixture(true, audioCalls), fixture(false, videoCalls));
+        });
+        final MediaSource source = SabrMediaSource.create(256, audio, video, renewal);
         final AtomicReference<ExoPlayer> reference = new AtomicReference<>();
         final AtomicReference<PlaybackException> failure = new AtomicReference<>();
         final CountDownLatch ended = new CountDownLatch(1);
@@ -304,6 +331,7 @@ public final class SabrMp4Test {
             if (failure.get() != null) {
                 throw new AssertionError("Playback failed", failure.get());
             }
+            assertEquals(expire ? 1 : 0, refreshes.get());
             assertEquals(1, selected.get());
             assertEquals(1, seeks.get());
             assertTrue(audioCalls.get() >= 2);
