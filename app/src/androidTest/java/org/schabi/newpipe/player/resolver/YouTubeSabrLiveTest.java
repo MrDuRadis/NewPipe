@@ -15,7 +15,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.DefaultLoadControl;
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.PlaybackException;
 import com.google.android.exoplayer2.Player;
@@ -189,7 +188,9 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
         // A real decoder output surface, drained without copying or storing any frames.
         final HandlerThread drain = new HandlerThread("SabrFrameDrain");
         drain.start();
-        try (ImageReader sink = ImageReader.newInstance(640, 360, ImageFormat.PRIVATE, 4)) {
+        final int width = log == null ? 64 : 640;
+        final int height = log == null ? 64 : 360;
+        try (ImageReader sink = ImageReader.newInstance(width, height, ImageFormat.PRIVATE, 4)) {
             sink.setOnImageAvailableListener(reader -> {
                 try (var image = reader.acquireLatestImage()) {
                     if (image != null) {
@@ -199,16 +200,7 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
             }, new Handler(drain.getLooper()));
             try {
                 instrumentation.runOnMainSync(() -> {
-                    final var builder = new ExoPlayer.Builder(context);
-                    if (log == null) {
-                        // Only the local, CPU-bound emulator preflight preloads two batches.
-                        // Leave the live player's startup and rebuffer thresholds untouched.
-                        builder.setLoadControl(new DefaultLoadControl.Builder()
-                                .setBufferDurationsMs(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
-                                        DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, 8000, 5000)
-                                .build());
-                    }
-                    player = builder.build();
+                    player = new ExoPlayer.Builder(context).build();
                     player.setVideoSurface(sink.getSurface());
                     player.setVolume(0);
                     player.addListener(this);
@@ -239,7 +231,7 @@ public final class YouTubeSabrLiveTest implements Player.Listener {
             drain.quitSafely();
         }
         if (result == null) {
-            result = "PLAYBACK_TIMEOUT";
+            result = started ? "PLAYBACK_TIMEOUT" : "STARTUP_TIMEOUT";
         }
     }
 

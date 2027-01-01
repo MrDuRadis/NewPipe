@@ -240,7 +240,8 @@ public final class SabrMp4Test {
 
     // Repeat the first self-contained fragment with consecutive mfhd sequence
     // numbers and tfdt v1 decode times. The source samples themselves are unchanged.
-    private static SabrDataSource continuousTrack(final boolean audio, final AtomicInteger calls,
+    private static SabrDataSource continuousTrack(final boolean audio, final int batches,
+                                                   final AtomicInteger calls,
                                                    final AtomicLong lastPlayhead)
             throws IOException {
         final byte[] mp4 = Base64.decode(audio ? SILENCE : BLACK, Base64.DEFAULT);
@@ -254,7 +255,7 @@ public final class SabrMp4Test {
 
         final OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
             final int index = calls.getAndIncrement();
-            if (index >= BATCHES || !Integer.toString(index).equals(
+            if (index >= batches || !Integer.toString(index).equals(
                     chain.request().url().queryParameter("rn"))) {
                 throw new IOException("Unexpected continuous fixture request");
             }
@@ -274,7 +275,7 @@ public final class SabrMp4Test {
             // The synthetic service supplies a confirmed stream with 15 s targets.
             write(output, 58, 2, 8, 1, 35, 10, 8, 152, 117, 16, 152, 117, 24, 224, 212, 3);
             if (index == 0) {
-                write(output, 42, 11, 10, 1, 'v', 18, 4, 8, itag, 16, 7, 32, BATCHES);
+                write(output, 42, 11, 10, 1, 'v', 18, 4, 8, itag, 16, 7, 32, batches);
                 segment(output, itag, 0, mp4, 0, first);
             }
             final Buffer batch = new Buffer();
@@ -297,9 +298,12 @@ public final class SabrMp4Test {
 
     /** @return an audio/video source with local responses for the offline probe */
     public static MediaSource offlineProbeSource() throws IOException {
-        return SabrMediaSource.create(DURATION_MS,
-                continuousTrack(true, new AtomicInteger(), new AtomicLong()),
-                continuousTrack(false, new AtomicInteger(), new AtomicLong()));
+        // Keep the entire fixture below the 15 s pacing target. The separate
+        // long playback test exercises paced requests across that boundary.
+        final int batches = 3;
+        return SabrMediaSource.create(batches * BATCH_MS,
+                continuousTrack(true, batches, new AtomicInteger(), new AtomicLong()),
+                continuousTrack(false, batches, new AtomicInteger(), new AtomicLong()));
     }
 
     @Test
@@ -309,8 +313,8 @@ public final class SabrMp4Test {
         final var audioPosition = new AtomicLong();
         final var videoPosition = new AtomicLong();
         final var source = SabrMediaSource.create(DURATION_MS,
-                continuousTrack(true, audioCalls, audioPosition),
-                continuousTrack(false, videoCalls, videoPosition));
+                continuousTrack(true, BATCHES, audioCalls, audioPosition),
+                continuousTrack(false, BATCHES, videoCalls, videoPosition));
         final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         final var reference = new AtomicReference<ExoPlayer>();
         final var failure = new AtomicReference<PlaybackException>();
