@@ -427,7 +427,10 @@ direct fallback. A later refusal at the same media boundary is still a failure.
 existing silent AAC and black H.264 samples. It repeats their first 128 ms
 fragments with sequential decode timestamps in 17 batches of 4,096 ms per
 track, totalling 69,632 ms. A local interceptor supplies confirmed responses
-and a 15 s target. The test checks the final request position, both selected
+and a 15 s target. The first video batch contains a part 43 redirect before
+part 42 and media. The interceptor checks the host and request number for
+every batch on both tracks. A timeout reports player state and per-track
+request counts and positions. The test checks the final request position, both selected
 tracks, zero returns to BUFFERING after READY, and natural completion.
 This exercises ExoPlayer and the Android loaders at normal speed. It does
 not contact YouTube or measure server acceptance.
