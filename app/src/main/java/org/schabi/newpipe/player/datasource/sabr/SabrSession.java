@@ -7,6 +7,8 @@ package org.schabi.newpipe.player.datasource.sabr;
 import com.google.protobuf.CodedInputStream;
 
 import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * One sequential VOD track from a requested time. Only MEDIA_END commits a segment.
@@ -14,6 +16,9 @@ import java.io.IOException;
  */
 final class SabrSession {
     private static final int MAX_BACKOFF_MS = 30000;
+    private static final int MAX_CONTROL_WAITS = 3;
+    private static final int MAX_CONTEXTS = 8;
+    private final Map<Integer, Context> contexts = new LinkedHashMap<>();
     private final SabrTrack track;
     private int finalSegment = -1;
     private int firstSegment;
@@ -23,6 +28,9 @@ final class SabrSession {
     private long endMs;
     private byte[] cookie;
     private int delayMs;
+    private int controlWaits;
+    private int controlWaitMs;
+    private boolean policySeen;
     private long lastModified = -1;
     private SabrWire.Header pending;
 
@@ -68,6 +76,11 @@ final class SabrSession {
         finalSegment = (int) last;
     }
 
+    void beginResponse() {
+        delayMs = 0;
+        policySeen = false;
+    }
+
     void policy(final byte[] bytes) throws IOException {
         final CodedInputStream input = CodedInputStream.newInstance(bytes);
         int backoff = 0;
@@ -99,8 +112,84 @@ final class SabrSession {
                     break;
             }
         }
-        delayMs = backoff;
+        delayMs = Math.max(delayMs, backoff);
         cookie = nextCookie;
+        policySeen = true;
+    }
+
+    boolean hasControlWait() {
+        return policySeen && delayMs > 0;
+    }
+
+    void controlWait() throws IOException {
+        if (controlWaits >= MAX_CONTROL_WAITS
+                || delayMs > MAX_BACKOFF_MS - controlWaitMs) {
+            throw new IOException("SABR control wait budget exceeded");
+        }
+        controlWaits++;
+        controlWaitMs += delayMs;
+    }
+
+    boolean waitingForProgress() {
+        return controlWaits != 0;
+    }
+
+    // Context values are opaque, server-issued bytes, scoped to this session only.
+    static final class Context {
+        final byte[] value;
+        final boolean send;
+
+        Context(final byte[] value, final boolean send) {
+            this.value = value;
+            this.send = send;
+        }
+    }
+
+    Map<Integer, Context> contexts() {
+        return contexts;
+    }
+
+    void contextUpdate(final byte[] bytes) throws IOException {
+        final CodedInputStream input = CodedInputStream.newInstance(bytes);
+        int type = 0;
+        int scope = 0;
+        int policy = 0;
+        byte[] value = null;
+        boolean send = false;
+        while (!input.isAtEnd()) {
+            final int tag = input.readTag();
+            switch (tag) {
+                case 8:
+                    type = input.readInt32();
+                    break;
+                case 16:
+                    scope = input.readInt32();
+                    break;
+                case 26:
+                    value = input.readByteArray();
+                    break;
+                case 32:
+                    send = input.readBool();
+                    break;
+                case 40:
+                    policy = input.readInt32();
+                    break;
+                default:
+                    SabrWire.skip(input, tag);
+                    break;
+            }
+        }
+        if (type <= 0 || (scope != 1 && scope != 4) || value == null
+                || value.length == 0 || (policy != 1 && policy != 2)) {
+            throw new IOException("Unsupported SABR context update");
+        }
+        if (policy == 2 && contexts.containsKey(type)) {
+            return;
+        }
+        if (!contexts.containsKey(type) && contexts.size() >= MAX_CONTEXTS) {
+            throw new IOException("Too many SABR contexts");
+        }
+        contexts.put(type, new Context(value, send));
     }
 
     private void checkIdentity(final SabrWire.Header header) throws IOException {
@@ -155,6 +244,8 @@ final class SabrSession {
             endMs = pending.startMs + pending.durationMs;
         }
         pending = null;
+        controlWaits = 0;
+        controlWaitMs = 0;
     }
 
     int firstSegment() {
@@ -168,7 +259,10 @@ final class SabrSession {
     void resetPolicy() {
         // Only confirmed segment boundaries survive a credential change.
         cookie = null;
-        delayMs = 0;
+        beginResponse();
+        contexts.clear();
+        controlWaits = 0;
+        controlWaitMs = 0;
     }
 
     boolean complete() {

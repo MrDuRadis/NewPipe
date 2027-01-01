@@ -27,6 +27,7 @@ final class UmpTrackReader {
     private static final int RELOAD = 46;
     private static final int CONTEXT_UPDATE = 57;
     private static final int PROTECTION = 58;
+    private static final int CONTEXT_SENDING_POLICY = 59;
     private static final int SNACKBAR = 67;
     private static final int MAX_PART = 16 * 1024 * 1024;
     private static final int MAX_METADATA = 64 * 1024;
@@ -36,13 +37,20 @@ final class UmpTrackReader {
     private static final int LOG_CONTROLS = 6;
 
     enum Outcome {
-        OPEN, COMPLETE, EMPTY, NO_SELECTED_HEADER, MISSING_END, TRUNCATED, INTERRUPTED_IO, IO_ERROR
+        OPEN, COMPLETE, CONTROL_WAIT, CONTROL_ERROR, EMPTY, NO_SELECTED_HEADER,
+        MISSING_END, TRUNCATED, INTERRUPTED_IO, IO_ERROR
     }
 
     /** Clean response boundary reached without a complete selected segment. */
     static final class IncompleteTrackException extends EOFException {
         IncompleteTrackException() {
             super("Missing complete UMP track");
+        }
+    }
+
+    static final class ControlException extends IOException {
+        ControlException(final IOException cause) {
+            super("Unsupported or exhausted SABR control response", cause);
         }
     }
 
@@ -58,6 +66,7 @@ final class UmpTrackReader {
     private long received;
     private boolean completed;
     private boolean ended;
+    private boolean unknownPart;
     private Outcome outcome = Outcome.OPEN;
     private long declaredPayloadBytes;
     private long mediaBytes;
@@ -122,6 +131,21 @@ final class UmpTrackReader {
     private void nextPart() throws IOException {
         final int first = input.read();
         if (first < 0) {
+            if (session != null && current == -1 && !completed
+                    && selectedHeaders == 0 && otherHeaders == 0
+                    && session.hasControlWait()) {
+                try {
+                    if (unknownPart) {
+                        throw new IOException("Unknown part in SABR control response");
+                    }
+                    session.controlWait();
+                } catch (final IOException error) {
+                    throw controlError(error);
+                }
+                outcome = Outcome.CONTROL_WAIT;
+                ended = true;
+                return;
+            }
             if (current != -1 || !completed) {
                 if (parts == 0) {
                     outcome = Outcome.EMPTY;
@@ -163,12 +187,34 @@ final class UmpTrackReader {
                 if (session != null) {
                     final byte[] policy = metadata(length);
                     recordControl(type, policy);
-                    session.policy(policy);
+                    try {
+                        session.policy(policy);
+                    } catch (final IOException error) {
+                        throw controlError(error);
+                    }
                 } else {
                     readControl(type, length);
                 }
                 break;
             case CONTEXT_UPDATE:
+                if (session == null) {
+                    readControl(type, length);
+                } else {
+                    final byte[] update = metadata(length);
+                    recordControl(type, update);
+                    try {
+                        session.contextUpdate(update);
+                    } catch (final IOException error) {
+                        throw controlError(error);
+                    }
+                }
+                break;
+            case CONTEXT_SENDING_POLICY:
+                if (session != null) {
+                    throw controlError(new IOException("Unsupported SABR context sending policy"));
+                }
+                readControl(type, length);
+                break;
             case SNACKBAR:
                 readControl(type, length);
                 break;
@@ -188,9 +234,15 @@ final class UmpTrackReader {
                 SabrWire.checkProtection(metadata(length));
                 break;
             default:
+                unknownPart = true;
                 discard(length);
                 break;
         }
+    }
+
+    private ControlException controlError(final IOException error) {
+        outcome = Outcome.CONTROL_ERROR;
+        return new ControlException(error);
     }
 
     private void start(final SabrWire.Header header) throws IOException {
