@@ -428,7 +428,9 @@ public final class SabrDataSourceTest {
             assertNull(source.getUri());
             final String report = log.snapshot();
             assertTrue(report.contains("outcome=CONTROL_WAIT"));
-            assertTrue(report.contains("outcome=PROTECTION_UNCONFIRMED"));
+            assertEquals(status == 3, failure.isAttestationRequired());
+            assertTrue(report.contains(status == 3 ? "outcome=ATTESTATION_REQUIRED"
+                    : "outcome=PROTECTION_UNCONFIRMED"));
             assertTrue(report.contains("PLAYBACK_START(startPolicyPresent=false"));
             assertTrue(report.contains("videoIdPresent=true startTimeoutMs=12"));
             assertTrue(report.contains("STREAM_PROTECTION(status=" + status + " maxRetries=0)"));
@@ -442,7 +444,7 @@ public final class SabrDataSourceTest {
             throws IOException {
         final var script = new Script(bytes(35, 2, 32, 1),
                 join(bytes(58, 2, 8, 2), initial(2), segment(1, 0, 12)),
-                join(bytes(58, 2, 8, 3), segment(2, 10, 99)));
+                join(bytes(58, 4, 8, 3, 16, 10), segment(2, 10, 99)));
         final var log = new SabrLog(null, true);
         final var source = source(script);
         source.attachLog(log);
@@ -461,8 +463,9 @@ public final class SabrDataSourceTest {
         final String report = log.snapshot();
         assertTrue(report.contains("outcome=COMPLETE_PENDING"));
         assertTrue(report.contains("STREAM_PROTECTION(status=2 maxRetries=absent)"));
-        assertTrue(report.contains("outcome=PROTECTION_UNCONFIRMED"));
-        assertTrue(report.contains("STREAM_PROTECTION(status=3 maxRetries=absent)"));
+        assertTrue(failure.isAttestationRequired());
+        assertTrue(report.contains("outcome=ATTESTATION_REQUIRED"));
+        assertTrue(report.contains("STREAM_PROTECTION(status=3 maxRetries=10)"));
     }
 
     @Test
@@ -542,6 +545,8 @@ public final class SabrDataSourceTest {
                 () -> drain(source));
         assertFalse(failure.isOpeningOf(log));
         assertEquals(1, script.requests.size());
+        assertTrue(failure.isAttestationRequired());
+        assertTrue(log.snapshot().contains("outcome=ATTESTATION_REQUIRED"));
         assertTrue(log.snapshot().contains("STREAM_PROTECTION(status=3 maxRetries=absent)"));
     }
 

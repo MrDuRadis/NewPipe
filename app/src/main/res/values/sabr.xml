@@ -48,4 +48,5 @@
     <string name="sabr_web_no_player_context">SABR · WEB player version missing</string>
     <string name="sabr_media_denied">SABR · HTTP 403 · Direct playback</string>
     <string name="sabr_media_incomplete">SABR · Incomplete media · Direct playback</string>
+    <string name="sabr_attestation_required">YouTube requires stream attestation. This SABR session cannot continue. You can open the video in YouTube or in your browser.</string>
 </resources>

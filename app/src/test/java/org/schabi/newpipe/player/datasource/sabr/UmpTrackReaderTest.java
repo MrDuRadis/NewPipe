@@ -66,6 +66,16 @@ public final class UmpTrackReaderTest {
     }
 
     @Test
+    public void distinguishesAttestationRequirementFromMalformedStatus() {
+        final UmpTrackReader source = reader(58, 4, 8, 3, 16, 10);
+        final var error = assertThrows(UmpTrackReader.ProtectionException.class,
+                () -> drain(source));
+        assertTrue(error.attestationRequired);
+        assertTrue(source.diagnostics().contains("outcome=ATTESTATION_REQUIRED"));
+        assertTrue(source.diagnostics().contains("STREAM_PROTECTION(status=3 maxRetries=10)"));
+    }
+
+    @Test
     public void missingOrMalformedProtectionIsTerminal() {
         for (final int[] payload : new int[][]{
                 {58, 0}, {58, 1, 8}, {58, 2, 8}, {58, 4, 8, 1, 8, 2}}) {
