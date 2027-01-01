@@ -203,3 +203,18 @@ context scopes, write policies or sending policies stop the source with
 A successful session still requires actual media and player progress.
 The implementation does not render ads or implement ad playback;
 server requirements it cannot support remain terminal.
+
+
+## Diagnosing protection status
+
+Build 28a1 confirmed the 4800 ms control wait, then received HTTP 200
+with UMP parts 47 (PLAYBACK_START_POLICY) and 58 (STREAM_PROTECTION_STATUS).
+The report now contains a diagnostic-only `PLAYBACK_START` summary and an
+independent `protection=STREAM_PROTECTION(status=... maxRetries=...)` field.
+The latter is retained even if the bounded ordinary control sample fills.
+No video identifier, token or opaque policy bytes are logged.
+`PROTECTION_UNCONFIRMED` identifies a terminal unconfirmed or malformed
+protection record. Only the previously supported status (1) is accepted;
+unknown and non-confirmed statuses stop without automatic retry, session
+renewal or direct-source recovery. These changes do not perform or bypass
+attestation, and a 200 response alone is not proof of authorized media.

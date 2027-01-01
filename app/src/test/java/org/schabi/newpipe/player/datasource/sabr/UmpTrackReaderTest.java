@@ -57,6 +57,24 @@ public final class UmpTrackReaderTest {
     }
 
     @Test
+    public void reportsConfirmedProtectionWithoutChangingMedia() throws IOException {
+        final UmpTrackReader source = reader(58, 4, 8, 1, 16, 2,
+                20, 7, 8, 1, 18, 1, 'v', 24, 42,
+                21, 2, 1, 17, 22, 1, 1);
+        assertArrayEquals(bytes(17), drain(source));
+        assertTrue(source.diagnostics().contains("STREAM_PROTECTION(status=1 maxRetries=2)"));
+    }
+
+    @Test
+    public void missingOrMalformedProtectionIsTerminal() {
+        for (final int[] payload : new int[][]{{58, 0}, {58, 1, 8}, {58, 2, 8}}) {
+            final UmpTrackReader source = reader(payload);
+            assertThrows(UmpTrackReader.ProtectionException.class, () -> drain(source));
+            assertTrue(source.diagnostics().contains("outcome=PROTECTION_UNCONFIRMED"));
+        }
+    }
+
+    @Test
     public void decodesAllPrefixWidthsAndSkipsUnknownParts() throws IOException {
         assertArrayEquals(bytes(17), drain(reader(
                 128, 2, 1, 99,

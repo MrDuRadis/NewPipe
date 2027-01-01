@@ -25,6 +25,7 @@ final class UmpTrackReader {
     private static final int SERVER_ERROR = 44;
     private static final int SEEK = 45;
     private static final int RELOAD = 46;
+    private static final int PLAYBACK_START_POLICY = 47;
     private static final int CONTEXT_UPDATE = 57;
     private static final int PROTECTION = 58;
     private static final int CONTEXT_SENDING_POLICY = 59;
@@ -38,7 +39,7 @@ final class UmpTrackReader {
 
     enum Outcome {
         OPEN, COMPLETE, CONTROL_WAIT, CONTROL_ERROR, EMPTY, NO_SELECTED_HEADER,
-        MISSING_END, TRUNCATED, INTERRUPTED_IO, IO_ERROR
+        MISSING_END, TRUNCATED, INTERRUPTED_IO, IO_ERROR, PROTECTION_UNCONFIRMED
     }
 
     /** Clean response boundary reached without a complete selected segment. */
@@ -51,6 +52,13 @@ final class UmpTrackReader {
     static final class ControlException extends IOException {
         ControlException(final IOException cause) {
             super("Unsupported or exhausted SABR control response", cause);
+        }
+    }
+
+    /** Unconfirmed protection is a terminal response, not a network retry. */
+    static final class ProtectionException extends IOException {
+        ProtectionException(final IOException cause) {
+            super("SABR stream protection not confirmed", cause);
         }
     }
 
@@ -77,6 +85,7 @@ final class UmpTrackReader {
     private final StringBuilder headerSample = new StringBuilder();
     private int controlParts;
     private final StringBuilder controlSample = new StringBuilder();
+    private String protection = "-";
 
     UmpTrackReader(final InputStream source, final SabrTrack track) {
         this(source, track, null);
@@ -215,6 +224,11 @@ final class UmpTrackReader {
                 }
                 readControl(type, length);
                 break;
+            case PLAYBACK_START_POLICY:
+                // Diagnostic only; this does not implement a new playback policy.
+                unknownPart = true;
+                readControl(type, length);
+                break;
             case SNACKBAR:
                 readControl(type, length);
                 break;
@@ -231,12 +245,27 @@ final class UmpTrackReader {
             case RELOAD:
                 throw new IOException("SABR session cannot continue");
             case PROTECTION:
-                SabrWire.checkProtection(metadata(length));
+                readProtection(length);
                 break;
             default:
                 unknownPart = true;
                 discard(length);
                 break;
+        }
+    }
+
+    private void readProtection(final int length) throws IOException {
+        protection = "58:INVALID_METADATA";
+        try {
+            final byte[] payload = metadata(length);
+            // Keep the summary independently of the bounded general control sample.
+            protection = UmpControlDiagnostics.describe(PROTECTION, payload);
+            SabrWire.checkProtection(payload);
+        } catch (final InterruptedIOException cancelled) {
+            throw cancelled;
+        } catch (final IOException error) {
+            outcome = Outcome.PROTECTION_UNCONFIRMED;
+            throw new ProtectionException(error);
         }
     }
 
@@ -348,7 +377,8 @@ final class UmpTrackReader {
                 + " partSample=" + sample(partSample, parts > LOG_PARTS)
                 + " itagSample="
                 + sample(headerSample, selectedHeaders + otherHeaders > LOG_HEADERS)
-                + " controls=" + sample(controlSample, controlParts > LOG_CONTROLS);
+                + " controls=" + sample(controlSample, controlParts > LOG_CONTROLS)
+                + " protection=" + protection;
     }
 
     private static String sample(final StringBuilder values, final boolean omitted) {

@@ -22,7 +22,9 @@ final class UmpControlDiagnostics {
         try {
             return switch (type) {
                 case 35 -> policy(input);
+                case 47 -> playbackStart(input);
                 case 57 -> context(input);
+                case 58 -> protection(input);
                 case 67 -> snackbar(input);
                 default -> type + ":UNKNOWN";
             };
@@ -30,6 +32,70 @@ final class UmpControlDiagnostics {
             // Diagnostics must not change playback or disclose the parser's raw error message.
             return type + ":INVALID_METADATA";
         }
+    }
+
+    private static String protection(final CodedInputStream input) throws IOException {
+        Integer status = null;
+        Integer maxRetries = null;
+        while (!input.isAtEnd()) {
+            final int tag = input.readTag();
+            switch (tag) {
+                case 8:
+                    if (status != null) {
+                        throw new IOException("Duplicate protection status");
+                    }
+                    status = input.readInt32();
+                    break;
+                case 16:
+                    if (maxRetries != null) {
+                        throw new IOException("Duplicate protection retry count");
+                    }
+                    maxRetries = input.readInt32();
+                    break;
+                default:
+                    SabrWire.skip(input, tag);
+                    break;
+            }
+        }
+        return "STREAM_PROTECTION(status=" + (status == null ? "absent" : status)
+                + " maxRetries=" + (maxRetries == null ? "absent" : maxRetries) + ")";
+    }
+
+    private static String playbackStart(final CodedInputStream input) throws IOException {
+        int startTimeout = -1;
+        int resumeTimeout = -1;
+        boolean startPolicy = false;
+        boolean resumePolicy = false;
+        boolean videoIdPresent = false;
+        while (!input.isAtEnd()) {
+            final int tag = input.readTag();
+            switch (tag) {
+                case 10:
+                    startPolicy = true;
+                    SabrWire.skip(input, tag);
+                    break;
+                case 18:
+                    resumePolicy = true;
+                    SabrWire.skip(input, tag);
+                    break;
+                case 26:
+                    videoIdPresent = true;
+                    SabrWire.skip(input, tag);
+                    break;
+                case 32:
+                    startTimeout = input.readInt32();
+                    break;
+                case 40:
+                    resumeTimeout = input.readInt32();
+                    break;
+                default:
+                    SabrWire.skip(input, tag);
+                    break;
+            }
+        }
+        return "PLAYBACK_START(startPolicyPresent=" + startPolicy
+                + " resumePolicyPresent=" + resumePolicy + " videoIdPresent=" + videoIdPresent
+                + " startTimeoutMs=" + startTimeout + " resumeTimeoutMs=" + resumeTimeout + ")";
     }
 
     private static String context(final CodedInputStream input) throws IOException {
