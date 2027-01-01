@@ -7,6 +7,7 @@ import java.net.Proxy;
 import okhttp3.Call;
 import okhttp3.Connection;
 import okhttp3.EventListener;
+import okhttp3.Request;
 
 /** Per-call transport milestones only. Never retain addresses, requests, or response data. */
 final class SabrCallTrace extends EventListener {
@@ -18,6 +19,7 @@ final class SabrCallTrace extends EventListener {
     private volatile boolean connecting;
     private volatile boolean acquired;
     private volatile boolean bodySent;
+    private volatile boolean webDeliveryHeaders;
 
     @Override
     public void callStart(final Call call) {
@@ -52,6 +54,11 @@ final class SabrCallTrace extends EventListener {
     }
 
     @Override
+    public void requestHeadersEnd(final Call call, final Request request) {
+        webDeliveryHeaders = request.header("Origin") != null && request.header("Referer") != null;
+    }
+
+    @Override
     public void requestBodyStart(final Call call) {
         phase = Phase.BODY;
     }
@@ -68,7 +75,8 @@ final class SabrCallTrace extends EventListener {
     }
 
     String connectionInfo() {
-        return " connectStarted=" + connecting + " acquired=" + acquired;
+        return " connectStarted=" + connecting + " acquired=" + acquired
+                + (webDeliveryHeaders ? " webDeliveryHeaders=true" : "");
     }
 
     String failureInfo() {
