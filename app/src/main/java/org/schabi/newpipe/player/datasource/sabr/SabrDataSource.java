@@ -18,6 +18,7 @@ import java.io.InterruptedIOException;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 import okhttp3.Call;
 import okhttp3.HttpUrl;
@@ -48,6 +49,8 @@ public final class SabrDataSource extends BaseDataSource {
     private final byte[] config;
     private final byte[] token;
     private final long durationMs;
+    private final long expirySeconds;
+    private final LongSupplier nowMs;
     private SabrSession session;
     private long requestNumber;
     private volatile CountDownLatch cancelled;
@@ -64,7 +67,14 @@ public final class SabrDataSource extends BaseDataSource {
     SabrDataSource(final String endpoint, final SabrTrack track,
                    final byte[] config, final byte[] token,
                    final Call.Factory calls) throws IOException {
+        this(endpoint, track, config, token, calls, System::currentTimeMillis);
+    }
+
+    SabrDataSource(final String endpoint, final SabrTrack track,
+                   final byte[] config, final byte[] token,
+                   final Call.Factory calls, final LongSupplier nowMs) throws IOException {
         super(true);
+        this.nowMs = nowMs;
         this.durationMs = 0;
         this.calls = calls;
         this.track = track;
@@ -77,6 +87,7 @@ public final class SabrDataSource extends BaseDataSource {
             throw new IOException("Invalid SABR destination");
         }
         this.endpoint = url;
+        expirySeconds = expiry(url);
         this.config = config.clone();
         this.token = token.clone();
     }
@@ -87,6 +98,8 @@ public final class SabrDataSource extends BaseDataSource {
         calls = template.calls;
         track = template.track;
         endpoint = template.endpoint;
+        expirySeconds = template.expirySeconds;
+        nowMs = template.nowMs;
         config = template.config;
         token = template.token;
     }
@@ -120,7 +133,34 @@ public final class SabrDataSource extends BaseDataSource {
                 && "1".equals(spec.httpRequestHeaders.get("Icy-MetaData"))));
     }
 
+    /** A local expiry is distinct from a denial returned by the server. */
+    public static final class ExpiredSessionException extends IOException {
+        ExpiredSessionException() {
+            super("Expired SABR session");
+        }
+    }
+
+    private static long expiry(final HttpUrl url) throws IOException {
+        if (!url.queryParameterNames().contains("expire")) {
+            return -1;
+        }
+        final String value = url.queryParameter("expire");
+        if (url.queryParameterValues("expire").size() == 1
+                && value != null && value.matches("[0-9]{1,19}")) {
+            try {
+                return Long.parseLong(value);
+            } catch (final NumberFormatException ignored) {
+                // Keep untrusted URL values out of the error and its cause.
+            }
+        }
+        throw new IOException("Invalid SABR expiry");
+    }
+
     private void exchange() throws IOException {
+        // Recheck after each server backoff and each seek, before creating the HTTP call.
+        if (expirySeconds >= 0 && nowMs.getAsLong() / 1000L >= expirySeconds) {
+            throw new ExpiredSessionException();
+        }
         final HttpUrl url = endpoint.newBuilder()
                 .setQueryParameter("rn", Long.toString(requestNumber))
                 .build();
