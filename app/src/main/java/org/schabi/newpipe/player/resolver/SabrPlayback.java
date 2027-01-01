@@ -84,6 +84,7 @@ public final class SabrPlayback {
             case PROVIDER_UNAVAILABLE -> R.string.sabr_web_provider_unavailable;
             case PROVIDER_ERROR -> R.string.sabr_web_provider_error;
             case INCOMPLETE_TOKENS -> R.string.sabr_web_incomplete_tokens;
+            case NO_PLAYER_CONTEXT -> R.string.sabr_web_no_player_context;
             case REQUEST_FAILED -> R.string.sabr_web_request_failed;
             case HTTP_ERROR -> R.string.sabr_web_http_error;
             case MISSING_STATUS -> R.string.sabr_web_missing_status;

@@ -50,6 +50,7 @@ import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
 import org.schabi.newpipe.player.stream.StreamCatalog;
 import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.player.ui.VideoQualityMenu;
+import org.schabi.newpipe.util.InfoCache;
 
 import java.util.List;
 import java.util.Locale;
@@ -143,6 +144,26 @@ public final class SabrResolverTest {
     }
 
     @Test
+    public void invalidatesOnlyStreamEntriesForTheSelectedService() {
+        final var cache = InfoCache.getInstance();
+        final int service = YouTube.getServiceId();
+        final var fixture = info("Ag==");
+        cache.putInfo(service, URL, fixture, InfoCache.Type.STREAM);
+        cache.putInfo(service, URL, fixture, InfoCache.Type.COMMENTS);
+        try {
+            assertSame(fixture, cache.getFromKey(service, URL, InfoCache.Type.STREAM));
+            cache.removeStreamInfo(service + 1);
+            assertSame(fixture, cache.getFromKey(service, URL, InfoCache.Type.STREAM));
+            cache.removeStreamInfo(service);
+            assertNull(cache.getFromKey(service, URL, InfoCache.Type.STREAM));
+            assertSame(fixture, cache.getFromKey(service, URL, InfoCache.Type.COMMENTS));
+        } finally {
+            cache.removeInfo(service, URL, InfoCache.Type.STREAM);
+            cache.removeInfo(service, URL, InfoCache.Type.COMMENTS);
+        }
+    }
+
+    @Test
     public void distinguishesWebFailuresForEachItem() {
         final var missing = unavailable(WebSabrSession.Status.NO_CONFIG);
         final var denied = unavailable(WebSabrSession.Status.HTTP_ERROR);
@@ -152,7 +173,8 @@ public final class SabrResolverTest {
         assertNull(second.source);
         assertEquals(R.string.sabr_web_no_config, first.reason);
         assertEquals(R.string.sabr_web_http_error, second.reason);
-        for (final var status : List.of(WebSabrSession.Status.MISSING_STATUS,
+        for (final var status : List.of(WebSabrSession.Status.NO_PLAYER_CONTEXT,
+                WebSabrSession.Status.MISSING_STATUS,
                 WebSabrSession.Status.LOGIN_REQUIRED, WebSabrSession.Status.UNPLAYABLE,
                 WebSabrSession.Status.PLAYER_ERROR, WebSabrSession.Status.UNKNOWN_STATUS)) {
             final var choice = SabrPlayback.resolve(context, unavailable(status), null, null, null);
