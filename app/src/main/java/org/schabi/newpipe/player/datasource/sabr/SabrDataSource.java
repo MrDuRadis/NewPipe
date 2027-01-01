@@ -602,6 +602,9 @@ public final class SabrDataSource extends BaseDataSource {
         }
         closeResponse();
         checkAttestation();
+        if (session.resumeAtMs() >= 0) {
+            record(SabrLog.Event.POLICY_RESUME_AT_MS, session.resumeAtMs());
+        }
         if (session.delayMs() > 0) {
             record(SabrLog.Event.SESSION_DELAY_MS, session.delayMs());
         }
