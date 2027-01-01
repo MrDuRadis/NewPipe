@@ -52,6 +52,7 @@ import okio.BufferedSink;
  */
 public final class SabrDataSource extends BaseDataSource {
     public static final String TRACK_URI = "sabr://track";
+    private static final int WAIT_POLL_MS = 250;
     private static final String UMP = "application/vnd.yt-ump";
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
             .followRedirects(false)
@@ -609,7 +610,16 @@ public final class SabrDataSource extends BaseDataSource {
             record(SabrLog.Event.SESSION_DELAY_MS, session.delayMs());
         }
         try {
-            cancelled.await(session.delayMs(), TimeUnit.MILLISECONDS);
+            // A sibling can receive status 3 during a server-directed delay.
+            // End the wait on refusal or cancellation, never send a request early.
+            long remainingMs = session.delayMs();
+            final long delayStart = System.nanoTime();
+            while (remainingMs > 0) {
+                cancelled.await(Math.min(remainingMs, WAIT_POLL_MS), TimeUnit.MILLISECONDS);
+                checkCancelled();
+                checkAttestation();
+                remainingMs = session.delayMs() - elapsedMs(delayStart);
+            }
             // Pace completed media and bounded policy waits. No network call
             // or lock is held while playback catches up. Always honor explicit backoff.
             if (playhead != null) {
@@ -624,7 +634,7 @@ public final class SabrDataSource extends BaseDataSource {
                         break;
                     }
                     waited = true;
-                    final long pollMs = Math.max(25, Math.min(waitMs, 250));
+                    final long pollMs = Math.max(25, Math.min(waitMs, WAIT_POLL_MS));
                     cancelled.await(pollMs, TimeUnit.MILLISECONDS);
                 }
                 if (waited) {
@@ -734,6 +744,9 @@ public final class SabrDataSource extends BaseDataSource {
             if (error.attestationRequired) {
                 // Share only the explicit terminal requirement, not a pending or accepted state.
                 attestation.requireAttestation();
+                if (log != null) {
+                    log.attestationRequired(track.audio, requestNumber - 1, session);
+                }
             }
             record(SabrLog.Event.READ_FAILED, requestNumber);
             close();

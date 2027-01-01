@@ -359,15 +359,15 @@ final class UmpTrackReader {
             outcome = Outcome.PROTECTION_UNCONFIRMED;
             throw new ProtectionException(error);
         }
+        // Replace the previous response's pending state even on a terminal transition.
+        protectionPending = status == SabrWire.ProtectionStatus.PENDING;
+        if (session != null) {
+            session.protectionPending(protectionPending);
+        }
         if (status == SabrWire.ProtectionStatus.REQUIRED) {
             outcome = Outcome.ATTESTATION_REQUIRED;
             // A retry count is not permission to retry without satisfying the challenge.
             throw new ProtectionException(null, true);
-        }
-        // Pending is not a confirmation. Parse only the media actually offered by the server.
-        protectionPending = status == SabrWire.ProtectionStatus.PENDING;
-        if (session != null) {
-            session.protectionPending(protectionPending);
         }
     }
 

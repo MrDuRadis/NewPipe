@@ -153,6 +153,12 @@ public final class SabrLog {
                 + trace.connectionInfo());
     }
 
+    void attestationRequired(final boolean audio, final long number, final SabrSession session) {
+        add(label(audio) + "ATTESTATION_REQUIRED rn=" + number
+                + " requestPositionMs=" + session.requestPositionMs()
+                + " endMs=" + session.endMs() + " lastSegment=" + session.lastSegment());
+    }
+
     void umpResponse(final boolean audio, final long number, final UmpTrackReader reader,
                      @Nullable final PoTokenDiagnostics diagnostics) {
         add(label(audio) + "UMP_RESPONSE rn=" + number + " " + reader.diagnostics()
