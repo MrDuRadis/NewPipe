@@ -212,6 +212,7 @@ jobs:
               "playsBothTracksAndSeeksToTheSecondFragment",
               "renewsBothTracksOnceAtTheFragmentBoundary",
               "playsBothTracksPastOneMinuteWithoutRebuffering",
+              "reportsAttestationAtVideoBoundaryWithoutRetryOrFallback",
               "resolvesWebInBothPlayersAndPreservesQueueMetadata",
               "showsTheActualFallbackWithoutChangingQualityIndices",
               "distinguishesWebFailuresForEachItem",

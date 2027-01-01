@@ -533,21 +533,27 @@ its own server backoff and read-ahead target.
 
 ### Real-time offline Android regression
 
-`SabrMp4Test.playsBothTracksPastOneMinuteWithoutRebuffering` uses the
-existing silent AAC and black H.264 samples. It repeats their first 128 ms
-fragments with sequential decode timestamps in 17 batches of 4,096 ms per
-track, totalling 69,632 ms. A local interceptor supplies confirmed responses
-and a 15 s target. The first video batch contains a part 43 redirect before
-part 42 and media. The interceptor checks the host and request number for
-every batch on both tracks. At 61.44 s buffered, it inserts one policy-only
-exchange per track and requires the next request in the final 5 s of the
-buffered range. The fixture models resumed delivery, not a live service.
-The test still requires all 17 media batches and now expects 18 requests
-per track. A timeout reports player state and per-track
-request counts and positions. The test checks the final request position, both selected
-tracks, zero returns to BUFFERING after READY, and natural completion.
-This exercises ExoPlayer and the Android loaders at normal speed. It does
-not contact YouTube or measure server acceptance.
+Two Android tests use the same local silent AAC and black H.264 fragments,
+with sequential decode timestamps and 23 batches of 4,096 ms per track.
+Both start with pending protection, a 15 s target and a validated UMP
+redirect on the video track. The interceptor checks the host, request
+number, track mask, selected formats and completed range on each POST.
+
+At 61.440 s buffered, video receives only an audio segment. Audio receives
+only controls after buffering 69.632 s. These boundaries approximate the
+b60a1 trace using whole local batches. The next video request is due with
+5 s of video remaining. The two tests differ in the server response.
+
+- `playsBothTracksPastOneMinuteWithoutRebuffering` supplies confirmed
+  media, requires both tracks, 24 requests per track and natural completion
+  at 94.208 s without rebuffering.
+- `reportsAttestationAtVideoBoundaryWithoutRetryOrFallback` returns HTTP
+  200 with status 3 and a retry count of 10. The player must report the
+  typed failure near the end of buffered video. The waiting audio loader
+  must observe the requirement locally. No later POST is allowed.
+
+Both cases exercise real ExoPlayer loaders at normal speed. Neither test
+contacts YouTube, generates a proof or establishes service acceptance.
 
 ### UMP routing
 
@@ -591,8 +597,8 @@ second attempt. A pass requires at least 90 seconds of playback, no return
 to buffering after READY, both tracks selected and new decoded audio and
 video output in the final two seconds. Both modes use standard player startup settings.
 The four-second offline preflight uses a 64×64 surface and 12.288 s of
-local media, below the 15 s pacing target. The separate 69.632 s test
-covers paced loading. An offline PASS cannot certify YouTube.
+local media, below the 15 s pacing target. The separate long playback tests
+cover paced loading. An offline PASS cannot certify YouTube.
 
 Only a categorical result and playback position are exported by the runner.
 `EXTRACTION_*` classifies failures before source selection by exception type
