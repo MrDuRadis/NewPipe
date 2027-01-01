@@ -193,6 +193,10 @@ final class SabrSession {
         return true;
     }
 
+    long requestPositionMs() {
+        return requestPositionMs;
+    }
+
     long resumeAtMs() {
         return resumeAtMs;
     }

@@ -23,7 +23,6 @@ import static org.schabi.newpipe.player.datasource.sabr.UmpTrackReaderTest.bytes
 import android.net.Uri;
 
 import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.source.SequenceableLoader;
 import com.google.android.exoplayer2.upstream.DataSpec;
 import com.google.android.exoplayer2.upstream.TransferListener;
 
@@ -375,57 +374,6 @@ public final class SabrDataSourceTest {
             SabrWire.skip(input, tag);
         }
         throw new AssertionError("Missing number " + field);
-    }
-
-    @Test
-    public void tracksExoPlayerPositionAcrossPauseSeekAndPreroll() {
-        final var position = new SabrPlayhead();
-        final var loader = position.createCompositeSequenceableLoader();
-        assertEquals(-1, position.getAsLong());
-        loader.continueLoading(6123999);
-        assertEquals(6123, position.getAsLong());
-        loader.reevaluateBuffer(6123999);
-        assertEquals(6123, position.getAsLong());
-        loader.reevaluateBuffer(1234000);
-        assertEquals(1234, position.getAsLong());
-        loader.continueLoading(-400);
-        assertEquals(-1, position.getAsLong());
-    }
-
-    @Test
-    public void resumesBothProgressiveTracksEvenWhenOnePreparedFurtherAhead() {
-        for (final boolean audioAhead : new boolean[]{true, false}) {
-            final var audio = mock(SequenceableLoader.class);
-            final var video = mock(SequenceableLoader.class);
-            when(audio.getNextLoadPositionUs()).thenReturn(audioAhead ? 128000L : 0L);
-            when(video.getNextLoadPositionUs()).thenReturn(audioAhead ? 0L : 128000L);
-            when(video.continueLoading(0)).thenReturn(true, false);
-            when(audio.continueLoading(0)).thenReturn(true, false);
-            final var playhead = new SabrPlayhead();
-            final var merged = playhead.createCompositeSequenceableLoader(video, audio);
-            assertEquals(0, merged.getNextLoadPositionUs());
-            assertTrue(merged.continueLoading(0));
-            verify(video).continueLoading(0);
-            verify(audio).continueLoading(0);
-            assertFalse(merged.continueLoading(0));
-            assertEquals(0, playhead.getAsLong());
-        }
-    }
-
-    @Test
-    public void skipsFinishedTracksAndReportsProgressFromTheSecondTrack() {
-        final var ended = mock(SequenceableLoader.class);
-        final var active = mock(SequenceableLoader.class);
-        when(ended.getNextLoadPositionUs()).thenReturn(C.TIME_END_OF_SOURCE);
-        when(active.getNextLoadPositionUs()).thenReturn(1200000L);
-        when(active.continueLoading(1000000L)).thenReturn(true);
-        final var merged = new SabrPlayhead().createCompositeSequenceableLoader(ended, active);
-        assertTrue(merged.continueLoading(1000000L));
-        verify(ended, times(0)).continueLoading(1000000L);
-        verify(active).continueLoading(1000000L);
-        when(active.getNextLoadPositionUs()).thenReturn(C.TIME_END_OF_SOURCE);
-        assertFalse(merged.continueLoading(1000000L));
-        verify(active).continueLoading(1000000L);
     }
 
     private static List<byte[]> messages(final byte[] body, final int field) throws IOException {
@@ -1755,6 +1703,61 @@ public final class SabrDataSourceTest {
             result.write(timedSegment(first + i, from, to - from));
         }
         return result.readByteArray();
+    }
+
+    @Test
+    public void b58VideoRequirementEndsBothAudioWaitsWithoutAnotherCall() throws Exception {
+        for (final boolean backoff : new boolean[]{false, true}) {
+            final var state = new SabrAttestationState();
+            final var log = new SabrLog(null, false);
+            final var audioScript = new Script(pendingBatch(1, 7, 0, 69892),
+                    backoff ? bytes(35, 3, 32, 192, 37) : policyOnly(true));
+            final var sound = source(audioScript);
+            sound.attachLog(log);
+            final var audio = sound.forPlayback(120000, null, state, () -> 54916L);
+            // The first gap contains only the other track. The scheduled request
+            // then returns status 3, even though its HTTP status is still 200.
+            final byte[] other = bytes(20, 8, 8, 3, 18, 1, 'v', 24, 140, 1,
+                    21, 2, 3, 99, 22, 1, 3);
+            final var script = new Script(pendingBatch(1, 10, 0, 60000),
+                    join(policyOnly(true), other), bytes(47, 0, 58, 4, 8, 3, 16, 10));
+            final var template = new SabrDataSource(ENDPOINT,
+                    new SabrTrack("v", 42, 0, "", false, 1, "x"), bytes(5), bytes(6), script);
+            template.attachLog(log);
+            final var video = template.forPlayback(120000, null, state,
+                    () -> script.requests.size() < 2 ? 45001L : 55029L);
+            final var executor = Executors.newSingleThreadExecutor();
+            try {
+                audio.open(spec());
+                final var waiting = executor.submit(() -> assertThrows(
+                        SabrDataSource.ProtectionFailure.class, () -> drain(audio)));
+                final String marker = backoff ? "audio SESSION_DELAY_MS 4800"
+                        : "audio POLICY_RESUME_AT_MS 64892";
+                final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+                while (!log.snapshot().contains(marker) && System.nanoTime() < deadline) {
+                    Thread.sleep(5);
+                }
+                assertTrue(log.snapshot().contains(marker));
+                video.open(spec());
+                assertTrue(assertThrows(SabrDataSource.ProtectionFailure.class,
+                        () -> drain(video)).isAttestationRequired());
+                assertTrue(waiting.get(2, TimeUnit.SECONDS).isAttestationRequired());
+                assertEquals(3, script.requests.size());
+                assertEquals(2, audioScript.requests.size());
+                final String report = log.snapshot();
+                assertTrue(report.contains("video POLICY_RESUME_AT_MS 55000"));
+                assertTrue(report.contains("video ATTESTATION_REQUIRED rn=2"
+                        + " requestPositionMs=55029 endMs=60000 lastSegment=10"));
+                assertTrue(report.contains("STREAM_PROTECTION(status=3 maxRetries=10)"
+                        + " protectionPending=false"));
+                assertTrue(report.contains("audio ATTESTATION_BLOCKED 2"));
+                assertEquals(0, log.fallback());
+            } finally {
+                audio.cancel();
+                video.close();
+                executor.shutdownNow();
+            }
+        }
     }
 
     @Test

@@ -377,6 +377,27 @@ credential or new attestation mechanism is introduced. Synthetic tests
 exercise sibling continuation, reopening, seeking and expiry/late refresh.
 The service requirements for continued playback remain unverified.
 
+### b58a1 terminal transition on Android 17
+
+Video had 60,000 ms of selected media. At position 45,001 ms its response
+carried only the other track. The scheduled request at 55,029 ms returned
+HTTP 200 with a type 58 status of 3 and no media. Audio was already waiting
+for position 64,892 ms. The local gate prevented its next exchange. The player
+reported an error at 59,914 ms. This result rules out the tested pacing change
+as a sufficient fix. It does not identify which proof the server expects.
+
+The initiating loader logs `ATTESTATION_REQUIRED` with its zero-based request
+number, the position sent at request time (or -1 without a playhead), and the
+last committed segment boundary. The terminal response clears the old
+`protectionPending` flag. Only the explicit status 3 sets the gate. A sibling
+reports `ATTESTATION_BLOCKED` when it observes the gate, including while
+waiting for an explicit backoff. Neither event authorizes a retry.
+
+The offline regression uses synthetic segments and the observed timeline to
+check both policy waits and explicit backoff. The expected result is a typed
+terminal failure and no further POST. Passing that test does not demonstrate
+that native attestation is available or that online playback continues.
+
 ### WEB provider lifecycle (Android JVM tests)
 
 `WebProofSessionCacheTest` uses synthetic generators in the app JVM suite.
