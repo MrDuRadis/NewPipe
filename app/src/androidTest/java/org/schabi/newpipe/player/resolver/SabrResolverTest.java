@@ -175,7 +175,7 @@ public final class SabrResolverTest {
         assertEquals(R.string.sabr_web_no_config, first.reason);
         assertEquals(R.string.sabr_web_http_error, second.reason);
         for (final var status : List.of(WebSabrSession.Status.NO_PLAYER_CONTEXT,
-                WebSabrSession.Status.MISSING_STATUS,
+                WebSabrSession.Status.MISSING_STATUS, WebSabrSession.Status.URL_PREPARATION_FAILED,
                 WebSabrSession.Status.LOGIN_REQUIRED, WebSabrSession.Status.UNPLAYABLE,
                 WebSabrSession.Status.PLAYER_ERROR, WebSabrSession.Status.UNKNOWN_STATUS)) {
             final var choice = SabrPlayback.resolve(context, unavailable(status), null, null, null);
@@ -254,7 +254,11 @@ public final class SabrResolverTest {
         assertEquals(URL, direct.getMediaItem().localConfiguration.uri.toString());
         final var report = SabrPlayback.report(context, log);
         assertTrue(report.contains("selected=direct"));
+        assertTrue(report.startsWith("NewPipe SABR log v2 "));
+        assertTrue(report.contains("selected=direct initial=SABR"));
+        assertTrue(report.contains("DIRECT_OPTIONS audio=0 muxed=1 videoOnly=0"));
         assertTrue(report.contains("DIRECT_FALLBACK posMs=5307 code=403"));
+        assertTrue(report.contains("DIRECT_RESOLVE"));
         assertNotNull(tag(player.resolve(info, recovery.forItem(other)), info));
         SabrLog.reset();
         assertNull(recovery.forItem(item));
@@ -273,6 +277,8 @@ public final class SabrResolverTest {
         info.setStreams(List.of(info.getStreams().get(0), directVideo()));
         log.player(SabrLog.Event.READY, 0, 3);
         assertFalse(recovery.claim(item, active, denial, 1000));
+        assertTrue(log.snapshot().contains("RECOVERY_UNAVAILABLE"));
+        assertTrue(log.snapshot().contains("RECOVERY_TOO_LATE"));
         assertNull(recovery.forItem(item));
     }
 

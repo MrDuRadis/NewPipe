@@ -25,6 +25,7 @@
     <string name="sabr_web_no_endpoint">SABR · URL SABR absente</string>
     <string name="sabr_web_no_config">SABR · Configuration WEB absente</string>
     <string name="sabr_web_no_formats">SABR · Formats WEB absents</string>
+    <string name="sabr_web_url_preparation_failed">SABR · Préparation de l’URL WEB impossible</string>
     <string name="sabr_web_invalid_endpoint">SABR · URL SABR invalide</string>
     <string name="sabr_web_no_audio">SABR · Aucune piste audio WEB</string>
     <string name="sabr_web_format_error">SABR · Pistes WEB illisibles</string>
@@ -40,7 +41,7 @@
     <string name="sabr_not_vod">SABR · Vidéo à la demande uniquement</string>
     <string name="sabr_reopen">SABR · Rouvrir la vidéo</string>
     <string name="sabr_copy_log">Copier le journal SABR</string>
-    <string name="sabr_log_summary">Garde en mémoire les 48 derniers événements par lecture. Copie le dernier journal actif sans identifiant vidéo, lien ni jeton. Désactivez SABR pour effacer le journal.</string>
+    <string name="sabr_log_summary">Conserve en mémoire jusqu’à 96 événements, dont le démarrage, la durée des requêtes et les erreurs de lecture. Copie le dernier journal actif sans identifiant vidéo, lien ni jeton. Désactivez SABR pour effacer le journal.</string>
     <string name="sabr_log_empty">Activez WEB SABR et rouvrez une vidéo.</string>
     <string name="sabr_web_no_player_context">SABR · Version du lecteur WEB absente</string>
     <string name="sabr_media_denied">SABR · HTTP 403 · Lecture directe</string>
