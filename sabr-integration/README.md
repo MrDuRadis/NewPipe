@@ -364,4 +364,19 @@ policy, not a claim about the scope of the server's attestation challenge.
 `ATTESTATION_BLOCKED` reports a locally prevented exchange; no real
 credential or new attestation mechanism is introduced. Synthetic tests
 exercise sibling continuation, reopening, seeking and expiry/late refresh.
-A supported native service contract is still required for durable playback.
+The service requirements for continued playback remain unverified.
+
+### WEB provider lifecycle (Android JVM tests)
+
+`WebProofSessionCacheTest` uses synthetic generators in the app JVM suite.
+A session becomes visible only after initialization succeeds. Readers keep
+their own generator alive through concurrent replacement. A late failure
+cannot evict a newer session. The one local recovery for a lost cached
+WebView is independent of UMP responses and never runs on a server refusal.
+No proof format, SABR request or choice of transport changes here.
+
+The b36a1 device trace records a fresh session with local time remaining
+when the video request at 62,095 ms of buffered content returns status 3.
+It does not demonstrate a cache failure. Passing these tests cannot verify
+server acceptance. A device run would need to show further complete SABR
+media on both tracks and playback beyond the previous boundary.

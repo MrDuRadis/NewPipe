@@ -73,6 +73,31 @@ jobs:
         # use lintDebug to also run ktlint on shared files
         run: ./gradlew assembleContinuous lintDebug testDebugUnitTest --stacktrace -DskipFormatKtlint
 
+      - name: Verify the WEB session cache regressions
+        if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          name = 'org.schabi.newpipe.util.potoken.WebProofSessionCacheTest'
+          report = Path('app/build/test-results/testDebugUnitTest') / f'TEST-{name}.xml'
+          suite = ET.parse(report).getroot()
+          expected = {
+              'failedInitializationNeverPublishesPartialSession',
+              'expiredGeneratorStaysAliveUntilItsLastReaderFinishes',
+              'lateFailureDoesNotInvalidateTheReplacement',
+              'cachedFailureRecoversOnceAndClosesBothFailedGenerators',
+              'recoveryKeepsTheReplacementMetadata',
+              'cancellationDoesNotStartRecovery',
+          }
+          passed = {case.attrib['name'] for case in suite.findall('testcase')
+                    if all(case.find(tag) is None for tag in ('error', 'failure', 'skipped'))}
+          if expected - passed:
+              raise SystemExit(f'Missing or unsuccessful cache tests: {sorted(expected - passed)}')
+          print(f'WEB session cache tests passed: {len(expected)}')
+          PY
+
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
