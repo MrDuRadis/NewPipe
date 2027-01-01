@@ -80,11 +80,13 @@ jobs:
         # use lintDebug to also run ktlint on shared files
         run: |
           if [[ -n "${ORG_GRADLE_PROJECT_sabrPreview:-}" ]]; then
-            # Keep R8 and debug lint in separate invocations on the fork's preview runner.
-            options=(--max-workers=2 --stacktrace -DskipFormatKtlint
+            # Release R8 and Kotlin memory before starting debug lint on the fork.
+            options=(--no-daemon --stacktrace -DskipFormatKtlint
+              -Pkotlin.compiler.execution.strategy=in-process
               "-Dorg.gradle.jvmargs=-Xmx4096M --add-opens jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED")
-            ./gradlew assembleContinuous "${options[@]}"
-            ./gradlew lintDebug testDebugUnitTest "${options[@]}"
+            ./gradlew assembleContinuous --max-workers=2 "${options[@]}"
+            ./gradlew testDebugUnitTest --max-workers=2 "${options[@]}"
+            ./gradlew lintDebug --max-workers=1 "${options[@]}"
           else
             ./gradlew assembleContinuous lintDebug testDebugUnitTest --stacktrace -DskipFormatKtlint
           fi
