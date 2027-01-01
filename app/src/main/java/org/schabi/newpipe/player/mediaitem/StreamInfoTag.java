@@ -2,10 +2,10 @@ package org.schabi.newpipe.player.mediaitem;
 
 import com.google.android.exoplayer2.MediaItem;
 
-import org.schabi.newpipe.extractor.stream.AudioStream;
+import org.schabi.newpipe.player.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamType;
-import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.util.image.ImageStrategy;
 
 import java.util.Collections;

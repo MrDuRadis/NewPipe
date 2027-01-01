@@ -343,7 +343,7 @@ aboutLibraries {
     }
     library {
         exclusionPatterns = listOf(
-            Pattern.compile("^com\\.github\\.TeamNewPipe:NewPipeExtractor$"),
+            Pattern.compile("^com\\.github\\.MrDuRadis:NewPipeExtractor$"),
             Pattern.compile("^com\\.evernote:android-state$")
         )
     }

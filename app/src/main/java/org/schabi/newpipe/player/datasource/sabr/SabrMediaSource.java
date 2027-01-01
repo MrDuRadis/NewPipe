@@ -44,19 +44,25 @@ public final class SabrMediaSource {
     static MediaSource create(final long durationMs, final SabrDataSource audio,
                               @Nullable final SabrDataSource video,
                               @Nullable final SabrRenewal renewal) {
+        return create(durationMs, audio, video, renewal, null);
+    }
+
+    static MediaSource create(final long durationMs, final SabrDataSource audio,
+                              @Nullable final SabrDataSource video,
+                              @Nullable final SabrRenewal renewal, @Nullable final Object tag) {
         if (!audio.isAudio() || (video != null && !audio.pairsWith(video))) {
             throw new IllegalArgumentException("Expected matching SABR audio and video");
         }
-        final MediaSource sound = single(durationMs, audio, renewal);
+        final MediaSource sound = single(durationMs, audio, renewal, tag);
         if (video == null) {
             return sound;
         }
         // ExoPlayer selects, buffers and seeks both tracks on one presentation timeline.
-        return new MergingMediaSource(single(durationMs, video, renewal), sound);
+        return new MergingMediaSource(single(durationMs, video, renewal, tag), sound);
     }
 
     private static MediaSource single(final long durationMs, final SabrDataSource source,
-                                      @Nullable final SabrRenewal renewal) {
+                                      @Nullable final SabrRenewal renewal, @Nullable final Object tag) {
         final TimelineIndex index = new TimelineIndex(durationMs);
         final int type = source.isAudio() ? C.TRACK_TYPE_AUDIO : C.TRACK_TYPE_VIDEO;
         return new ProgressiveMediaSource.Factory(
@@ -69,7 +75,8 @@ public final class SabrMediaSource {
                         return C.TIME_UNSET;
                     }
                 })
-                .createMediaSource(MediaItem.fromUri(SabrDataSource.TRACK_URI));
+                .createMediaSource(new MediaItem.Builder().setUri(SabrDataSource.TRACK_URI)
+                        .setTag(tag).build());
     }
 
     // Only the paired data source interprets this logical position as milliseconds.

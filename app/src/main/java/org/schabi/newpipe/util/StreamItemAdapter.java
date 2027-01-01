@@ -20,10 +20,10 @@ import org.schabi.newpipe.DownloaderImpl;
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.extractor.MediaFormat;
 import org.schabi.newpipe.extractor.downloader.Response;
-import org.schabi.newpipe.extractor.stream.AudioStream;
-import org.schabi.newpipe.extractor.stream.Stream;
-import org.schabi.newpipe.extractor.stream.SubtitlesStream;
-import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.newpipe.player.stream.AudioStream;
+import org.schabi.newpipe.player.stream.Stream;
+import org.schabi.newpipe.player.stream.SubtitlesStream;
+import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.extractor.utils.Utils;
 
 import java.io.Serializable;

@@ -4,10 +4,10 @@ import android.os.Parcelable
 import java.io.Serializable
 import kotlinx.parcelize.Parcelize
 import org.schabi.newpipe.extractor.MediaFormat
-import org.schabi.newpipe.extractor.stream.AudioStream
-import org.schabi.newpipe.extractor.stream.Stream
-import org.schabi.newpipe.extractor.stream.SubtitlesStream
-import org.schabi.newpipe.extractor.stream.VideoStream
+import org.schabi.newpipe.player.stream.AudioStream
+import org.schabi.newpipe.player.stream.Stream
+import org.schabi.newpipe.player.stream.SubtitlesStream
+import org.schabi.newpipe.player.stream.VideoStream
 
 @Parcelize
 class MissionRecoveryInfo(

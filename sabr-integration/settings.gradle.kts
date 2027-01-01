@@ -22,9 +22,9 @@ dependencyResolutionManagement {
 
 rootProject.name = "sabr-integration"
 
-// Only the experiment sees the refactored extractor. The app still has its own dependency.
+// Use the same extractor as the Android build.
 includeBuild("../../NewPipeExtractor") {
     dependencySubstitution {
-        substitute(module("com.github.TeamNewPipe:NewPipeExtractor")).using(project(":extractor"))
+        substitute(module("com.github.MrDuRadis:NewPipeExtractor")).using(project(":extractor"))
     }
 }

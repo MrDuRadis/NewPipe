@@ -1,7 +1,8 @@
 package org.schabi.newpipe.player.resolver;
 
-import static org.schabi.newpipe.extractor.stream.AudioStream.UNKNOWN_BITRATE;
-import static org.schabi.newpipe.extractor.stream.VideoStream.RESOLUTION_UNKNOWN;
+import org.schabi.newpipe.player.stream.StreamCatalog;
+import static org.schabi.newpipe.player.stream.AudioStream.UNKNOWN_BITRATE;
+import static org.schabi.newpipe.player.stream.VideoStream.RESOLUTION_UNKNOWN;
 import static org.schabi.newpipe.player.helper.PlayerDataSource.LIVE_STREAM_EDGE_GAP_MILLIS;
 
 import android.net.Uri;
@@ -23,17 +24,15 @@ import com.google.android.exoplayer2.source.smoothstreaming.manifest.SsManifestP
 
 import org.schabi.newpipe.extractor.MediaFormat;
 import org.schabi.newpipe.extractor.ServiceList;
-import org.schabi.newpipe.extractor.services.youtube.ItagItem;
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.CreationException;
-import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeOtfDashManifestCreator;
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubePostLiveStreamDvrDashManifestCreator;
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator;
-import org.schabi.newpipe.extractor.stream.AudioStream;
-import org.schabi.newpipe.extractor.stream.DeliveryMethod;
-import org.schabi.newpipe.extractor.stream.Stream;
+import org.schabi.newpipe.player.stream.AudioStream;
+import org.schabi.newpipe.player.stream.DeliveryMethod;
+import org.schabi.newpipe.player.stream.Stream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamType;
-import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.player.datasource.NonUriHlsDataSourceFactory;
 import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
@@ -203,12 +202,12 @@ public interface PlaybackResolver extends Resolver<StreamInfo, MediaSource> {
             final StreamInfoTag tag = StreamInfoTag.of(info);
             // Prefer DASH over HLS because of an exoPlayer bug that causes the background player to
             // also fetch the video stream even if it is supposed to just fetch the audio stream.
-            if (!info.getDashMpdUrl().isEmpty()) {
+            if (!StreamCatalog.direct(info).getDashMpdUrl().isEmpty()) {
                 return buildLiveMediaSource(
-                        dataSource, info.getDashMpdUrl(), C.CONTENT_TYPE_DASH, tag);
+                        dataSource, StreamCatalog.direct(info).getDashMpdUrl(), C.CONTENT_TYPE_DASH, tag);
             }
-            if (!info.getHlsUrl().isEmpty()) {
-                return buildLiveMediaSource(dataSource, info.getHlsUrl(), C.CONTENT_TYPE_HLS, tag);
+            if (!StreamCatalog.direct(info).getHlsUrl().isEmpty()) {
+                return buildLiveMediaSource(dataSource, StreamCatalog.direct(info).getHlsUrl(), C.CONTENT_TYPE_HLS, tag);
             }
         } catch (final Exception e) {
             Log.w(TAG, "Error when generating live media source, falling back to standard sources",
@@ -423,11 +422,9 @@ public interface PlaybackResolver extends Resolver<StreamInfo, MediaSource> {
             // (which is the last segment of the stream)
 
             try {
-                final ItagItem itagItem = Objects.requireNonNull(stream.getItagItem());
                 final String manifestString = YoutubePostLiveStreamDvrDashManifestCreator
                         .fromPostLiveStreamDvrStreamingUrl(stream.getContent(),
-                                itagItem,
-                                itagItem.getTargetDurationSec(),
+                                Objects.requireNonNull(stream.youtubeTrack()),
                                 streamInfo.getDuration());
                 return buildYoutubeManualDashMediaSource(dataSource,
                         createDashManifest(manifestString, stream), stream, cacheKey,
@@ -456,7 +453,7 @@ public interface PlaybackResolver extends Resolver<StreamInfo, MediaSource> {
                     try {
                         final String manifestString = YoutubeProgressiveDashManifestCreator
                                 .fromProgressiveStreamingUrl(stream.getContent(),
-                                        Objects.requireNonNull(stream.getItagItem()),
+                                        Objects.requireNonNull(stream.youtubeTrack()),
                                         streamInfo.getDuration());
                         return buildYoutubeManualDashMediaSource(dataSource,
                                 createDashManifest(manifestString, stream), stream, cacheKey,
@@ -473,26 +470,6 @@ public interface PlaybackResolver extends Resolver<StreamInfo, MediaSource> {
                     // VideoPlaybackResolver
                     return buildYoutubeProgressiveMediaSource(dataSource, stream, cacheKey,
                             metadata);
-                }
-            case DASH:
-                // If the content is not a URL, uses the DASH delivery method and if the stream
-                // type of the stream is a video stream, it means the content is an OTF stream
-                // so we need to generate the manifest corresponding to the content (which is
-                // the base URL of the OTF stream).
-
-                try {
-                    final String manifestString = YoutubeOtfDashManifestCreator
-                            .fromOtfStreamingUrl(stream.getContent(),
-                                    Objects.requireNonNull(stream.getItagItem()),
-                                    streamInfo.getDuration());
-                    return buildYoutubeManualDashMediaSource(dataSource,
-                            createDashManifest(manifestString, stream), stream, cacheKey,
-                            metadata);
-                } catch (final CreationException | IOException | NullPointerException e) {
-                    Log.e(TAG,
-                            "Error when generating the DASH manifest of YouTube OTF stream", e);
-                    throw new ResolverException(
-                            "Error when generating the DASH manifest of YouTube OTF stream", e);
                 }
             case HLS:
                 return dataSource.getYoutubeHlsMediaSourceFactory().createMediaSource(
