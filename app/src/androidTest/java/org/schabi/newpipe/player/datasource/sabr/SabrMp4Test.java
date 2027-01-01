@@ -190,24 +190,62 @@ public final class SabrMp4Test {
         }
         // A cold seek starts at the requested time. On continuation, the first
         // fragment can already be buffered while the player is still at zero.
-        if (input.readTag() != 18) {
+        final int last = bufferedSegment(input, audio, false);
+        if (last == 0) {
             return response(audio, true, time < 128 ? 0 : 1);
         }
-        input.readByteArray();
-        if (input.readTag() != 26) {
-            throw new IOException("Missing buffered range");
-        }
-        final CodedInputStream range = CodedInputStream.newInstance(input.readByteArray());
-        while (!range.isAtEnd()) {
-            final int tag = range.readTag();
-            if (tag == 40 && range.readInt32() == 1) {
-                return response(audio, false, 1);
-            }
-            if (tag == 40 || !range.skipField(tag)) {
-                break;
-            }
+        if (last == 1) {
+            return response(audio, false, 1);
         }
         throw new IOException("Unexpected buffered fragment");
+    }
+
+    private static int formatItag(final byte[] bytes) throws IOException {
+        final var format = CodedInputStream.newInstance(bytes);
+        if (format.readTag() != 8) {
+            throw new IOException("Missing format itag");
+        }
+        return format.readInt32();
+    }
+
+    private static int bufferedSegment(final CodedInputStream input, final boolean audio,
+                                       final boolean paired) throws IOException {
+        final int requested = audio ? 42 : 43;
+        boolean initialized = false;
+        boolean sound = false;
+        boolean picture = false;
+        int last = 0;
+        while (!input.isAtEnd()) {
+            final int tag = input.readTag();
+            if (tag == 18) {
+                initialized |= formatItag(input.readByteArray()) == requested;
+            } else if (tag == 26) {
+                final var range = CodedInputStream.newInstance(input.readByteArray());
+                if (range.readTag() != 10) {
+                    throw new IOException("Missing range format");
+                }
+                if (formatItag(range.readByteArray()) == requested) {
+                    while (!range.isAtEnd()) {
+                        final int field = range.readTag();
+                        if (field == 40) {
+                            last = range.readInt32();
+                            break;
+                        }
+                        SabrWire.skip(range, field);
+                    }
+                }
+            } else if (tag == 130) {
+                sound = formatItag(input.readByteArray()) == 42;
+            } else if (tag == 138) {
+                picture = formatItag(input.readByteArray()) == 43;
+            } else {
+                SabrWire.skip(input, tag);
+            }
+        }
+        if (initialized != (last > 0) || (paired && !(sound && picture))) {
+            throw new IOException("Inconsistent SABR selection or range");
+        }
+        return last;
     }
 
     private static SabrDataSource fixture(final boolean audio, final AtomicInteger calls)
@@ -275,6 +313,10 @@ public final class SabrMp4Test {
                 throw new IOException("Missing playhead");
             }
             final long positionMs = state.readInt64();
+            if (state.readTag() != 320 || state.readInt32() != (audio ? 1 : 2)
+                    || bufferedSegment(input, audio, true) != index) {
+                throw new IOException("Unexpected track mask or buffered segment");
+            }
             final long previousMs = lastPlayhead.getAndSet(positionMs);
             if (request == POLICY_REQUEST + 1 && positionMs < previousMs + 2000) {
                 throw new IOException("Policy request without playback progress");

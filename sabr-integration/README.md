@@ -432,6 +432,26 @@ at least two minutes without seeking. Compare `playerTimeMs`, `endMs`,
 on both tracks beyond the old boundary, actual player progress, and no
 direct fallback. A later refusal at the same media boundary is still a failure.
 
+### Paired track selection and actual buffered ranges
+
+On b54a1, video requests 9 and 10 for itag 298 returned three headers for 251
+each while the player was consuming audio 140. Both loaders reached their
+one-wait limit. The playback error occurred at 60.155 s. This does not identify
+the server's reason for withholding further segments.
+
+In paired playback, both POSTs now describe the selected audio and video
+([request fields 16 and 17](https://github.com/LuanRT/googlevideo/blob/407a418cf23d2a17fb82d32ca3b04a8bc0521bb0/protos/video_streaming/video_playback_abr_request.proto)).
+The track mask still requests only one track per loader. The other format
+appears in initialized formats and buffered ranges only after its loader has
+read a complete response with selected segments for the same open position
+and the reported playhead is inside the range. Each loader retains its own
+policy, cookie, route and contexts. Audio-only playback is unchanged.
+
+Check `peerItag`, `peerEndMs` and `peerLastSegment` on REQUEST lines. A zero
+peer end means no companion range was advertised. Compare unwanted 251
+headers, selected 298 and 140 segment progress and actual playback beyond
+90 s. Fewer unwanted bytes alone do not establish continuous playback.
+
 ### No selected media near the readahead target
 
 On b53a1 the video request had 14,998 ms buffered and received only itag
