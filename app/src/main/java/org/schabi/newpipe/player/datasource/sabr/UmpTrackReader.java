@@ -1,0 +1,204 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+package org.schabi.newpipe.player.datasource.sabr;
+
+import java.io.DataInputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+
+/**
+ * Streams one selected track from one UMP response. Only the small metadata
+ * records are buffered. Media bytes are read directly into the caller's buffer.
+ * Wire reference: https://github.com/LuanRT/googlevideo/tree/main/protos/video_streaming
+ */
+final class UmpTrackReader {
+    private static final int MEDIA_HEADER = 20;
+    private static final int MEDIA = 21;
+    private static final int MEDIA_END = 22;
+    private static final int REDIRECT = 43;
+    private static final int SERVER_ERROR = 44;
+    private static final int SEEK = 45;
+    private static final int RELOAD = 46;
+    private static final int PROTECTION = 58;
+    private static final int MAX_PART = 16 * 1024 * 1024;
+    private static final int MAX_METADATA = 64 * 1024;
+    private static final int MAX_PARTS = 65536;
+
+    private final DataInputStream input;
+    private final SabrTrack track;
+    private final boolean[] active = new boolean[256];
+    private final byte[] scratch = new byte[4096];
+    private int current = -1;
+    private int remaining;
+    private int parts;
+    private long expected;
+    private long received;
+    private boolean completed;
+    private boolean ended;
+
+    UmpTrackReader(final InputStream source, final SabrTrack track) {
+        this.input = new DataInputStream(source);
+        this.track = track;
+    }
+
+    int read(final byte[] target, final int offset, final int size) throws IOException {
+        if (size == 0) {
+            return 0;
+        }
+        while (remaining == 0) {
+            checkInterrupted();
+            if (ended) {
+                return -1;
+            }
+            nextPart();
+        }
+        checkInterrupted();
+        final int count = input.read(target, offset, Math.min(remaining, size));
+        if (count < 0) {
+            throw new EOFException("Incomplete UMP media payload");
+        }
+        remaining -= count;
+        received += count;
+        return count;
+    }
+
+    private void nextPart() throws IOException {
+        final int first = input.read();
+        if (first < 0) {
+            if (current != -1 || !completed) {
+                throw new EOFException("Missing complete UMP track");
+            }
+            ended = true;
+            return;
+        }
+        parts++;
+        if (parts > MAX_PARTS) {
+            throw new IOException("Too many UMP parts");
+        }
+        final int type = number(first);
+        final int length = number(input.readUnsignedByte());
+        if (length > MAX_PART) {
+            throw new IOException("Excessive UMP part size");
+        }
+        switch (type) {
+            case MEDIA_HEADER:
+                start(SabrWire.header(metadata(length)));
+                break;
+            case MEDIA:
+                media(length);
+                break;
+            case MEDIA_END:
+                finish(length);
+                break;
+            case REDIRECT:
+            case SERVER_ERROR:
+            case SEEK:
+            case RELOAD:
+                throw new IOException("SABR session cannot continue");
+            case PROTECTION:
+                SabrWire.checkProtection(metadata(length));
+                break;
+            default:
+                discard(length);
+                break;
+        }
+    }
+
+    private void start(final SabrWire.Header header) throws IOException {
+        final int id = header.id;
+        if (id < 0 || id >= active.length || active[id]) {
+            throw new IOException("Invalid or duplicate UMP header ID");
+        }
+        if (header.itag == track.itag) {
+            if (!track.matches(header) || current != -1 || header.compressed) {
+                throw new IOException("Incompatible UMP segment");
+            }
+            current = id;
+            expected = header.length;
+            received = 0;
+        }
+        active[id] = true;
+    }
+
+    private void media(final int length) throws IOException {
+        if (length < 1) {
+            throw new IOException("UMP media has no header ID");
+        }
+        final int id = input.readUnsignedByte();
+        if (!active[id]) {
+            throw new IOException("Unknown UMP header ID");
+        }
+        if (current != id) {
+            discard(length - 1);
+            return;
+        }
+        if (expected >= 0 && received + length - 1 > expected) {
+            throw new IOException("UMP segment exceeds declared size");
+        }
+        remaining = length - 1;
+    }
+
+    private void finish(final int length) throws IOException {
+        if (length != 1) {
+            throw new IOException("Invalid UMP end marker");
+        }
+        final int id = input.readUnsignedByte();
+        if (!active[id]) {
+            throw new IOException("Unexpected UMP end marker");
+        }
+        active[id] = false;
+        if (current == id) {
+            if (received == 0 || (expected >= 0 && received != expected)) {
+                throw new EOFException("Incomplete UMP segment");
+            }
+            current = -1;
+            completed = true;
+        }
+    }
+
+    private byte[] metadata(final int length) throws IOException {
+        if (length > MAX_METADATA) {
+            throw new IOException("Excessive UMP metadata");
+        }
+        final byte[] bytes = new byte[length];
+        input.readFully(bytes);
+        return bytes;
+    }
+
+    private void discard(final int length) throws IOException {
+        int left = length;
+        while (left > 0) {
+            checkInterrupted();
+            final int size = Math.min(left, scratch.length);
+            input.readFully(scratch, 0, size);
+            left -= size;
+        }
+    }
+
+    private static void checkInterrupted() throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedIOException("Interrupted UMP read");
+        }
+    }
+
+    // UMP uses a leading-one prefix, unlike the protobuf payload inside a part.
+    private int number(final int first) throws IOException {
+        if (first < 128) {
+            return first;
+        }
+        final int extra = Math.min(4, Integer.numberOfLeadingZeros((~first) << 24));
+        final int lowBits = extra == 4 ? 0 : 7 - extra;
+        long value = first & ((1 << lowBits) - 1);
+        for (int i = 0; i < extra; i++) {
+            value |= (long) input.readUnsignedByte() << (lowBits + 8 * i);
+        }
+        if (value > Integer.MAX_VALUE) {
+            throw new IOException("UMP field out of range");
+        }
+        return (int) value;
+    }
+}

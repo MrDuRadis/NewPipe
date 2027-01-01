@@ -281,6 +281,7 @@ dependencies {
     implementation(libs.google.exoplayer.mediasession)
     implementation(libs.google.exoplayer.smoothstreaming)
     implementation(libs.google.exoplayer.ui)
+    implementation(libs.google.protobuf.lite)
 
     // Manager for complex RecyclerView layouts
     implementation(libs.lisawray.groupie.core)
