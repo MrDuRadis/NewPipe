@@ -9,17 +9,26 @@ import com.google.protobuf.CodedInputStream;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.LongPredicate;
 
 /**
  * One sequential VOD track from a requested time. Only MEDIA_END commits a segment.
  * Any failure aborts this instance. Never reuse its state for another open.
  */
 final class SabrSession {
+    enum PolicyDecision {
+        NONE, INVALID_POLICY, NO_PROGRESS, LOW_BUFFER, LIMIT,
+        WAIT, CONTROL_ONLY_WAIT, LATE_AUDIO_WAIT
+    }
+
     private static final int MAX_BACKOFF_MS = 30000;
     private static final int MAX_CONTROL_WAITS = 3;
     private static final int MAX_CONTEXTS = 8;
     private final Map<Integer, Context> contexts = new LinkedHashMap<>();
     private final SabrTrack track;
+    private final LongPredicate claimLateAudioWait;
+    private PolicyDecision policyDecision = PolicyDecision.NONE;
+    private boolean followedControlWait;
     private int finalSegment = -1;
     private int firstSegment;
     private long startMs;
@@ -48,6 +57,12 @@ final class SabrSession {
     }
 
     SabrSession(final SabrTrack track, final long positionMs) {
+        this(track, positionMs, null);
+    }
+
+    SabrSession(final SabrTrack track, final long positionMs,
+                final LongPredicate claimLateAudioWait) {
+        this.claimLateAudioWait = claimLateAudioWait;
         this.track = track;
         requestedMs = positionMs;
         endMs = positionMs;
@@ -91,6 +106,9 @@ final class SabrSession {
     }
 
     void beginResponse(final long positionMs) {
+        followedControlWait = policyDecision == PolicyDecision.CONTROL_ONLY_WAIT
+                && resumeAtMs >= 0 && positionMs >= resumeAtMs;
+        policyDecision = PolicyDecision.NONE;
         requestPositionMs = positionMs;
         resumeAtMs = -1;
         multiplePolicies = false;
@@ -169,28 +187,65 @@ final class SabrSession {
         controlWaitMs += delayMs;
     }
 
-    // A policy near the readahead target can arrive without another selected segment.
-    // Allow one new position per committed range, never a repeated POST at the same time.
     boolean planPolicyWait() {
-        final long bufferedMs = endMs - requestPositionMs;
+        return planPolicyWait(false);
+    }
+
+    // Only the ordinary first wait is available outside the one-shot audio experiment.
+    boolean planPolicyWait(final boolean controlsOnly) {
         if (!policySeen || multiplePolicies || delayMs != 0 || cookie == null || cookie.length == 0
-                || targetMs <= 0 || maxIntervalMs <= 0 || controlWaits != 0
-                || lastSegment == 0 || complete() || requestPositionMs <= requestedMs
-                || bufferedMs < Math.max(2000, targetMs / 2)) {
+                || targetMs <= 0 || maxIntervalMs <= 0) {
+            policyDecision = PolicyDecision.INVALID_POLICY;
             return false;
         }
-        // A second request with ~13 s buffered still returned only controls on b56.
-        // Spend the single continuation later, keeping at least one third of the target
-        // (5 s for a 15 s target) and respecting any larger track-specific minimum.
+        if (lastSegment == 0 || complete() || requestPositionMs <= requestedMs) {
+            policyDecision = PolicyDecision.NO_PROGRESS;
+            return false;
+        }
+        if (controlWaits != 0) {
+            policyDecision = PolicyDecision.LIMIT;
+            return controlsOnly && followedControlWait && controlWaits == 1
+                    && track.audio && claimLateAudioWait != null && planLateAudioWait();
+        }
+
+        final long bufferedMs = endMs - requestPositionMs;
         final long reserve = Math.max(minReadaheadMs, Math.max(2000, targetMs / 3));
         final long limit = Math.min(10000, Math.max(2000, maxIntervalMs / 2));
         final long advance = Math.min(limit, bufferedMs - reserve);
-        if (advance < Math.min(2000, bufferedMs / 4)) {
+        if (bufferedMs < Math.max(2000, targetMs / 2)
+                || advance < Math.min(2000, bufferedMs / 4)) {
+            policyDecision = PolicyDecision.LOW_BUFFER;
             return false;
         }
         resumeAtMs = requestPositionMs + advance;
+        policyDecision = controlsOnly ? PolicyDecision.CONTROL_ONLY_WAIT : PolicyDecision.WAIT;
         controlWaits++;
         return true;
+    }
+
+    // b73: the first two control-only policies arrived with 14996 and 4974 ms left.
+    // Wait for at least 2 s more real progress, leaving room for the next response.
+    // The source can grant this once, even across a seek or a new loader.
+    private boolean planLateAudioWait() {
+        final long reserve = Math.max(2000L, minReadaheadMs + 250L);
+        final long position = endMs - reserve;
+        final long advance = position - requestPositionMs;
+        if (advance < 2000 || advance > Math.min(5000, maxIntervalMs / 2)
+                || endMs - requestPositionMs > targetMs / 2) {
+            policyDecision = PolicyDecision.LOW_BUFFER;
+            return false;
+        }
+        if (!claimLateAudioWait.test(position)) {
+            return false;
+        }
+        resumeAtMs = position;
+        policyDecision = PolicyDecision.LATE_AUDIO_WAIT;
+        controlWaits++;
+        return true;
+    }
+
+    PolicyDecision policyDecision() {
+        return policyDecision;
     }
 
     long requestPositionMs() {
@@ -202,7 +257,9 @@ final class SabrSession {
     }
 
     boolean policyWaitReady(final long playerTimeMs) {
-        return resumeAtMs < 0 || playerTimeMs >= resumeAtMs;
+        return resumeAtMs < 0 || (playerTimeMs >= resumeAtMs
+                && (policyDecision != PolicyDecision.LATE_AUDIO_WAIT
+                || endMs - playerTimeMs >= Math.max(1000, minReadaheadMs)));
     }
 
     boolean protectionPending() {

@@ -81,6 +81,7 @@ public final class SabrLog {
         private long lastMediaEndMs = -1;
         private int lastMediaCall;
         private UmpTrackReader.Outcome lastOutcome;
+        private SabrSession.PolicyDecision lastDecision = SabrSession.PolicyDecision.NONE;
         private int currentCall;
         private Protection protection = Protection.UNSEEN;
         private int pendingCall;
@@ -164,7 +165,8 @@ public final class SabrLog {
                         .append(" proofMatches=").append(proofMatches)
                         .append(" verifiedWrites=").append(verifiedWrites)
                         .append(" firstProofGapCall=").append(firstProofGap)
-                        .append(" lastProofPath=").append(lastProofPath);
+                        .append(" lastProofPath=").append(lastProofPath)
+                        .append(" lastPolicyDecision=").append(lastDecision);
             }
         }
     }
@@ -211,6 +213,13 @@ public final class SabrLog {
     private long firstPlayingPosition = -1;
     private boolean movedDuringTrial;
     private boolean audioAdvancedAtTarget;
+    private boolean audioProbe;
+    private long lateTargetMs = -1;
+    private int lateCall;
+    private long latePositionMs = -1;
+    private long lateMediaEndMs = -1;
+    private UmpTrackReader.Outcome lateOutcome;
+    private Protection lateProtection = Protection.UNSEEN;
     private long lastPlayingPosition = -1;
 
     public SabrLog(@Nullable final WebSabrSession.Status status, final boolean audioOnly) {
@@ -338,6 +347,8 @@ public final class SabrLog {
 
     synchronized void configure(@Nullable final SabrBatch.Options value) {
         plan = value;
+        // The abbreviated verdict also belongs to the single log after player teardown.
+        audioProbe |= value == SabrBatch.AUDIO_PROBE;
         if (value != null) {
             expanded = true;
             changes++;
@@ -348,6 +359,30 @@ public final class SabrLog {
     @Nullable
     public synchronized SabrBatch.Options plan() {
         return enabled() ? plan : null;
+    }
+
+    synchronized boolean lateAudioActive() {
+        return enabled() && plan == SabrBatch.AUDIO_PROBE && audioOnly && videoStats.calls == 0
+                && firstPlayingPosition >= 0 && firstPlayingPosition <= 1500 && !movedDuringTrial
+                && fallback == 0 && !initiallyDirect && denials == 0 && !finished()
+                && audioStats.protection == Protection.PENDING;
+    }
+
+    // One claim per active source, not per segment or loader. No automatic rearming.
+    synchronized boolean claimLateAudioWait(final long position) {
+        if (lateTargetMs >= 0 || !lateAudioActive()
+                || audioStats.lastOutcome != UmpTrackReader.Outcome.POLICY_WAIT) {
+            return false;
+        }
+        lateTargetMs = position;
+        return true;
+    }
+
+    synchronized void lateAudioRequest(final int call, final long position) {
+        lateCall = call;
+        latePositionMs = position;
+        add("audio LATE_POLICY_REQUEST call=" + call + " posMs=" + position
+                + " plannedMs=" + lateTargetMs);
     }
 
     public synchronized void mark(final long position) {
@@ -491,11 +526,15 @@ public final class SabrLog {
 
     synchronized void protection(final boolean audio, final int call,
                                  final SabrWire.ProtectionStatus status) {
-        stats(audio).observe(call, switch (status) {
+        final Protection observed = switch (status) {
             case PENDING -> Protection.PENDING;
             case CONFIRMED -> Protection.CONFIRMED;
             case REQUIRED -> Protection.REQUIRED;
-        });
+        };
+        stats(audio).observe(call, observed);
+        if (audio && call > 0 && call == lateCall) {
+            lateProtection = observed;
+        }
     }
 
     public synchronized ProtectionReport protectionReport() {
@@ -523,6 +562,20 @@ public final class SabrLog {
         final TrackStats summary = stats(audio);
         summary.bytes += delivered;
         summary.lastOutcome = reader.outcome();
+        if (reader.policyDecision() != SabrSession.PolicyDecision.NONE) {
+            summary.lastDecision = reader.policyDecision();
+        }
+        if (audio && call > 0 && call == lateCall) {
+            lateOutcome = reader.outcome();
+            if (lateOutcome == UmpTrackReader.Outcome.ATTESTATION_REQUIRED) {
+                lateProtection = Protection.REQUIRED;
+            } else if (lateOutcome == UmpTrackReader.Outcome.PROTECTION_UNCONFIRMED) {
+                lateProtection = Protection.INVALID;
+            }
+            if (summary.lastMediaCall == call) {
+                lateMediaEndMs = summary.lastMediaEndMs;
+            }
+        }
         if (summary.firstPolicyMs < 0 && reader.outcome() == UmpTrackReader.Outcome.POLICY_WAIT) {
             summary.firstPolicyMs = summary.lastRequestMs;
         }
@@ -620,6 +673,10 @@ public final class SabrLog {
         if (denials > 0) {
             return "HTTP_403";
         }
+        if (audioStats.lastOutcome
+                == UmpTrackReader.Outcome.PROTECTION_PENDING_NO_COMPLETE_MEDIA) {
+            return "PENDING_NO_MEDIA";
+        }
         if (firstError != null || audioStats.protection == Protection.INVALID) {
             return "ERROR";
         }
@@ -651,12 +708,18 @@ public final class SabrLog {
         result.append(" firstFrameMs=").append(firstFrameMs)
                 .append(" firstPlayingMs=").append(firstPlayingMs)
                 .append(" bufferingAfterPlaying=").append(bufferingAfterPlaying);
-        if (plan == SabrBatch.AUDIO_PROBE) {
+        if (audioProbe) {
             result.append("\naudioProbe targetMs=90000 result=").append(audioVerdict())
                     .append(" startMs=").append(firstPlayingPosition)
                     .append(" moved=").append(movedDuringTrial)
                     .append(" outputAdvanced=").append(audioAdvancedAtTarget)
-                    .append(" videoCalls=").append(videoStats.calls);
+                    .append(" videoCalls=").append(videoStats.calls)
+                    .append(" lateTargetMs=").append(lateTargetMs)
+                    .append(" lateCall=").append(lateCall)
+                    .append(" latePositionMs=").append(latePositionMs)
+                    .append(" lateUmp=").append(lateOutcome == null ? "NONE" : lateOutcome)
+                    .append(" lateProtection=").append(lateProtection)
+                    .append(" lateMediaEndMs=").append(lateMediaEndMs);
         }
         videoStats.appendTo(result, false);
         audioStats.appendTo(result, true);

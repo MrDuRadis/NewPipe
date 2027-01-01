@@ -58,8 +58,8 @@ In paired playback the first video requirement stops new requests on the
 other loader. An audio ATTESTATION_BLOCKED event cannot tell us what the
 service would have returned during ordinary audio-only playback.
 
-1. With WEB SABR enabled, open SABR lab and choose **Prepare the audio-only
-   test (90 s)**. No recording toggle or Apply step is needed. The button
+1. With WEB SABR enabled, open SABR lab and choose **Test audio only
+   (90 s, late request)**. No recording toggle or Apply step is needed. The button
    only arms the next activated audio item. Tap the button again to cancel
    before starting. Normal recording preferences remain separate.
 2. From the list, use **Background** on one authorized VOD longer than two
@@ -70,6 +70,28 @@ service would have returned during ordinary audio-only playback.
    mode=audio, selected=SABR, videoCalls=0, startMs near zero and moved=false.
    The probe runs in memory and pauses through the existing progress loop.
    A late or absent sample can miss the three-second pause window.
+
+On b73a1, the last selected audio ended at 69.892 s. The player received
+two consecutive policies without media at 54.896 and 64.918 s. Both
+reported pending protection. The ordinary one-wait limit stopped the
+loader and playback exhausted the buffer at 69.845 s. All nine request
+bodies passed local proof and write checks. The server never confirmed
+or explicitly required attestation on this trace.
+
+Only the armed audio test can schedule one extra request after two clean,
+control-only pending responses. Each needs a single usable policy with
+a cookie. The player must advance another 2–5 s, respect the minimum
+buffer and interval, and still have at least 1 s buffered at dispatch.
+The target for that trace is 67.892 s, leaving about 2 s. The next request
+keeps the existing range and uses the latest policy and actual playhead.
+A seek, exhausted reserve, cancellation or explicit refusal stops the
+experiment. An empty late reply cannot trigger another request.
+
+Compare lateTargetMs, lateCall (zero if unsent), latePositionMs, lateUmp,
+lateProtection and lateMediaEndMs in the audioProbe line. A new complete
+segment with PENDING shows delivery only. PENDING_NO_MEDIA records a gap
+without explicit refusal. The outcome of this one request remains visible
+after subsequent responses and after player teardown.
 
 An audio ATTESTATION_REQUIRED is a real requirement on the audio-only path.
 It shows that a second loader is unnecessary for that outcome. Reaching
@@ -661,8 +683,9 @@ For the observed 15 s targets, the planned positions are 55.875 s for
 video and 64.892 s for audio if playback reaches those positions.
 A pause does not count. The existing deadline caps the wait at 30 s. `POLICY_STALLED`
 ends the load if progress is insufficient. The next request retains the
-completed range and reports a new measured playhead. A second such gap
-before selected media progress is terminal. No session restart, direct
+completed range and reports a new measured playhead. In ordinary playback, a second
+such gap before selected media progress is terminal. See the opt-in
+audio-only experiment above for its one additional observation. No session restart, direct
 fallback, proof change or retry on refusal is involved.
 
 ### Coordinating the two progressive loaders

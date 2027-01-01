@@ -93,6 +93,7 @@ final class UmpTrackReader {
     private boolean completed;
     private boolean ended;
     private boolean unknownPart;
+    private boolean controlsOnly = true;
     private boolean requestMetadata;
     private RedirectRejection redirectRejection;
     private String redirect;
@@ -209,7 +210,8 @@ final class UmpTrackReader {
             // A complete response may contain only other itags. Do not treat those
             // bytes as selected media or advance the committed buffered range.
             if (session != null && selectedHeaders == 0 && !unknownPart && !hasOpenTrack()
-                    && protectionParts == 1 && protectionPending && session.planPolicyWait()) {
+                    && protectionParts == 1 && protectionPending
+                    && session.planPolicyWait(controlsOnly)) {
                 outcome = Outcome.POLICY_WAIT;
                 ended = true;
                 return;
@@ -247,6 +249,9 @@ final class UmpTrackReader {
         if (length > MAX_PART) {
             throw new IOException("Excessive UMP part size");
         }
+        controlsOnly &= type == PLAYBACK_START_POLICY || type == PROTECTION
+                || type == REQUEST_IDENTIFIER || type == REQUEST_CANCELLATION_POLICY
+                || type == NEXT_REQUEST_POLICY;
         switch (type) {
             case MEDIA_HEADER:
                 start(SabrWire.header(metadata(length)));
@@ -491,6 +496,10 @@ final class UmpTrackReader {
         return outcome;
     }
 
+    SabrSession.PolicyDecision policyDecision() {
+        return session == null ? SabrSession.PolicyDecision.NONE : session.policyDecision();
+    }
+
     // Only numeric protocol metadata and fixed outcomes are exported. No body bytes or IDs.
     String diagnostics() {
         return "outcome=" + outcome + " parts=" + parts
@@ -502,6 +511,8 @@ final class UmpTrackReader {
                 + sample(headerSample, selectedHeaders + otherHeaders > LOG_HEADERS)
                 + " controls=" + sample(controlSample, controlParts > LOG_CONTROLS)
                 + " protection=" + protection + " protectionPending=" + protectionPending
+                + (policyDecision() == SabrSession.PolicyDecision.NONE
+                        ? "" : " policyDecision=" + policyDecision())
                 + (redirectRejection == null ? "" : " redirectReason=" + redirectRejection);
     }
 

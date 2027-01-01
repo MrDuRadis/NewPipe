@@ -23,10 +23,13 @@ import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.UM
 import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.drain;
 import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.initial;
 import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.join;
+import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.messageField;
+import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.numericField;
 import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.response;
 import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.segment;
 import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.source;
 import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.spec;
+import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.timedSegment;
 import static org.schabi.newpipe.player.datasource.sabr.UmpTrackReaderTest.AUDIO;
 import static org.schabi.newpipe.player.datasource.sabr.UmpTrackReaderTest.bytes;
 
@@ -268,31 +271,6 @@ public final class SabrDataSourceTest {
         assertTrue(report.contains("SNACKBAR(id=7)"));
         assertTrue(report.contains("backoffMs=0"));
         assertTrue(report.contains("requests=1 denied403=0"));
-    }
-
-    private static byte[] messageField(final byte[] message, final int field)
-            throws IOException {
-        final CodedInputStream input = CodedInputStream.newInstance(message);
-        while (!input.isAtEnd()) {
-            final int tag = input.readTag();
-            if (tag == (field << 3 | 2)) {
-                return input.readByteArray();
-            }
-            SabrWire.skip(input, tag);
-        }
-        throw new AssertionError("Missing fixture field " + field);
-    }
-
-    private static long numericField(final byte[] message, final int field) throws IOException {
-        final CodedInputStream input = CodedInputStream.newInstance(message);
-        while (!input.isAtEnd()) {
-            final int tag = input.readTag();
-            if (tag == (field << 3)) {
-                return input.readInt64();
-            }
-            SabrWire.skip(input, tag);
-        }
-        throw new AssertionError("Missing number " + field);
     }
 
     private static List<byte[]> messages(final byte[] body, final int field) throws IOException {
@@ -1605,22 +1583,6 @@ public final class SabrDataSourceTest {
 
     private static byte[] tenSecondSegment(final int number) throws IOException {
         return timedSegment(number, (number - 1) * 10000L, 10000);
-    }
-
-    private static byte[] timedSegment(final int number, final long start, final long duration)
-            throws IOException {
-        final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        final CodedOutputStream header = CodedOutputStream.newInstance(bytes);
-        header.writeUInt32(1, 2);
-        header.writeString(2, "v");
-        header.writeInt32(3, 42);
-        header.writeInt32(9, number);
-        header.writeInt64(11, start);
-        header.writeInt64(12, duration);
-        header.writeInt64(14, 1);
-        header.flush();
-        return join(bytes(20, bytes.size()), bytes.toByteArray(),
-                bytes(21, 2, 2, number, 22, 1, 2));
     }
 
     // Match the b36a1 video response boundaries. Segment subdivisions and media are

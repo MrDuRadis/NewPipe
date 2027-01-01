@@ -48,10 +48,10 @@
     <string name="sabr_lab">Labo SABR</string>
     <string name="sabr_lab_summary">Regroupez 20 essais. Réglez la vitesse, les pauses et la fréquence des relevés. Copiez le comparatif ici.</string>
     <string name="sabr_count">%1$d essais sur %2$d • %3$d anciens essais écartés</string>
-    <string name="sabr_audio_probe">Préparer l’essai audio seul (90 s)</string>
+    <string name="sabr_audio_probe">Tester l’audio seul (90 s, demande tardive)</string>
     <string name="sabr_audio_cancel">Annuler l’essai audio en attente</string>
     <string name="sabr_audio_armed">Prêt. Choisissez Arrière-plan sur une vidéo et démarrez à zéro.</string>
-    <string name="sabr_audio_help">Un seul essai à 1×. Choisissez Arrière-plan dans le menu de la vidéo, sans lancer l’image. À la pause vers 90 s ou en cas d’erreur, revenez ici pour copier le comparatif.</string>
+    <string name="sabr_audio_help">Appui long sur un résultat puis « Démarrer la lecture en arrière-plan ». Après deux réponses sans média, le test peut faire une demande de plus à environ 2 s de la fin du tampon. Arrêt en cas de refus. À la pause ou à l’erreur, copiez le comparatif ici.</string>
     <string name="sabr_collect">Enregistrer la source active et les suivantes</string>
     <string name="sabr_speed">Vitesse temporaire des essais</string>
     <string name="sabr_pause30">Pause à 30 s</string>

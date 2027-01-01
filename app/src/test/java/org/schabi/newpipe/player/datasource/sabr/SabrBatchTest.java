@@ -144,6 +144,9 @@ public final class SabrBatchTest {
         final var other = new SabrLog(null, true);
         SabrLog.activate(other);
         assertNull(other.plan());
+        assertNull(sound.plan());
+        assertTrue(sound.snapshot().contains("audioProbe targetMs=90000 result=INCOMPLETE"));
+        assertFalse(other.snapshot().contains("audioProbe"));
         assertEquals(1, SabrBatch.size());
         assertTrue(SabrBatch.export(false).contains("audioProbe targetMs=90000 result=INCOMPLETE"));
         SabrBatch.armAudio(true);

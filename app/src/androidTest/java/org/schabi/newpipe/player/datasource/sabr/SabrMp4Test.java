@@ -461,7 +461,8 @@ public final class SabrMp4Test {
                     + "ATTESTATION_REQUIRED"));
             // The interceptor short-circuits the socket. It cannot certify a network write.
             assertTrue(log.summary().contains("proofMatches=2 verifiedWrites=0"));
-            assertTrue(log.summary().contains("videoCalls=0"));
+            log.configure(null);
+            assertTrue(log.snapshot().contains("videoCalls=0 lateTargetMs=-1 lateCall=0"));
         } finally {
             if (reference.get() != null) {
                 instrumentation.runOnMainSync(() -> reference.get().release());

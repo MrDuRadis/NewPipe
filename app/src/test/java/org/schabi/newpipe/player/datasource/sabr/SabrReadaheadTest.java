@@ -59,6 +59,40 @@ public final class SabrReadaheadTest {
     }
 
     @Test
+    public void lateWaitRequiresConsecutiveCleanControlsAndEnoughHeadroom() throws IOException {
+        final var track = new SabrTrack("v", 42, 0, "", true, 1, "x");
+        final byte[] policy = bytes(8, 152, 117, 24, 224, 212, 3, 58, 1, 56);
+        for (int i = 0; i < 6; i++) {
+            final var session = new SabrSession(track, 0, position -> position == 18000);
+            bufferFirstSegment(session);
+            session.beginResponse(5000);
+            session.policy(policy);
+            assertTrue(session.planPolicyWait(i != 1));
+            assertEquals(15000, session.resumeAtMs());
+            session.beginResponse(i == 3 ? 14999 : 15026);
+            if (i == 4) {
+                // A 4 s minimum leaves less than the required 2 s of progress.
+                session.policy(bytes(8, 152, 117, 24, 224, 212, 3, 40, 160, 31, 58, 1, 56));
+            } else if (i == 5) {
+                session.policy(bytes(8, 152, 117, 24, 224, 212, 3));
+            } else {
+                session.policy(policy);
+            }
+            assertEquals(i == 0, session.planPolicyWait(i != 2));
+            if (i == 0) {
+                assertEquals(2974, session.readaheadWaitMs(15026, 0));
+                assertFalse(session.policyWaitReady(17999));
+                assertTrue(session.policyWaitReady(18000));
+                assertFalse(session.policyWaitReady(19001));
+                assertEquals(0, session.readaheadWaitMs(15026, 30000));
+                assertFalse(session.policyWaitReady(15026));
+            } else {
+                assertEquals(-1, session.resumeAtMs());
+            }
+        }
+    }
+
+    @Test
     public void missingMinimumDoesNotReuseThePreviousPolicy() throws IOException {
         final var session = new SabrSession(new SabrTrack("v", 42, 0, "", true, 1, "x"));
         bufferFirstSegment(session);

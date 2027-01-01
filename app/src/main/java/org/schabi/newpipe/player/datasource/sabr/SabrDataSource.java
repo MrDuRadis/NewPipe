@@ -94,6 +94,7 @@ public final class SabrDataSource extends BaseDataSource {
     @Nullable private SabrLog log;
     @Nullable private PoTokenDiagnostics proofDiagnostics;
     private boolean firstBytes;
+    private boolean lateAudioResponse;
     private long responseBytes;
     private volatile CountDownLatch cancelled;
     @Nullable private volatile Call pending;
@@ -461,7 +462,10 @@ public final class SabrDataSource extends BaseDataSource {
                 .build();
         final long playerTimeMs = session.playerTimeMs(
                 playhead == null ? -1 : playhead.getAsLong());
-        if (!session.policyWaitReady(playerTimeMs)) {
+        final boolean lateAudio = session.policyDecision()
+                == SabrSession.PolicyDecision.LATE_AUDIO_WAIT;
+        if (!session.policyWaitReady(playerTimeMs)
+                || (lateAudio && (log == null || !log.lateAudioActive()))) {
             record(SabrLog.Event.POLICY_STALLED, playerTimeMs);
             throw new ProtectionFailure(new IOException("No SABR playback progress"));
         }
@@ -506,6 +510,7 @@ public final class SabrDataSource extends BaseDataSource {
             record(SabrLog.Event.BAD_TYPE, requestNumber);
             throw new IOException("Unexpected SABR response type");
         }
+        lateAudioResponse = lateAudio;
         session.beginResponse(playhead == null ? -1 : playerTimeMs);
         final SabrLog report = log;
         final int callId = logCall;
@@ -523,6 +528,9 @@ public final class SabrDataSource extends BaseDataSource {
         logCall = log.request(track.audio, requestNumber, track.itag, session.endMs(),
                 session.lastSegment(), playerTimeMs, session.targetMs(),
                 active.proofDiagnostics, peer);
+        if (session.policyDecision() == SabrSession.PolicyDecision.LATE_AUDIO_WAIT) {
+            log.lateAudioRequest(logCall, playerTimeMs);
+        }
         final long start = requestStartedNanos;
         final Response result;
         try {
@@ -637,6 +645,11 @@ public final class SabrDataSource extends BaseDataSource {
     }
 
     private void nextResponse() throws IOException {
+        // An empty lab response cannot start a chain of redirects or backoffs.
+        if (lateAudioResponse && !session.receivedSegment()) {
+            closeResponse();
+            throw new ControlFailure(new IOException("No media after late audio request"));
+        }
         final String target = reader.redirect();
         if (target != null) {
             acceptRedirect(target);
@@ -732,7 +745,10 @@ public final class SabrDataSource extends BaseDataSource {
             throw new IOException("Expected an unbounded SABR track request");
         }
         cancelled = new CountDownLatch(1);
-        session = new SabrSession(track, spec.position);
+        // The player can activate the lab after open. Check the live plan at the gap.
+        final boolean solo = track.audio && buffers == null && playhead != null
+                && spec.position == 0 && log != null;
+        session = new SabrSession(track, spec.position, solo ? log::claimLateAudioWait : null);
         publication = buffers == null ? null : buffers.open(track, spec.position);
         firstBytes = false;
         logCall = 0;
