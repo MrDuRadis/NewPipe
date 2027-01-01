@@ -162,7 +162,6 @@ jobs:
           path: app/build/outputs/apk/continuous/app-continuous.apk
           if-no-files-found: error
           retention-days: 1
-          compression-level: 0
 
   install-preview:
     if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
@@ -208,7 +207,6 @@ jobs:
           name: app
           path: preview/app-continuous.apk
           if-no-files-found: error
-          compression-level: 0
 
   test-android:
     if: github.event_name != 'workflow_dispatch' || inputs.sabr_live_video_id == ''
