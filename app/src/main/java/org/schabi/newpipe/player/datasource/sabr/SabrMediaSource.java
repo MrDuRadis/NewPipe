@@ -54,23 +54,25 @@ public final class SabrMediaSource {
             throw new IllegalArgumentException("Expected matching SABR audio and video");
         }
         final SabrAttestationState attestation = new SabrAttestationState();
-        final MediaSource sound = single(durationMs, audio, renewal, tag, attestation);
+        final SabrPlayhead playhead = new SabrPlayhead();
+        final MediaSource sound = single(durationMs, audio, renewal, tag, attestation, playhead);
+        // Keep the same playback clock hook in audio-only mode.
         if (video == null) {
-            return sound;
+            return new MergingMediaSource(false, false, playhead, sound);
         }
-        // ExoPlayer selects, buffers and seeks both tracks on one presentation timeline.
-        return new MergingMediaSource(single(durationMs, video, renewal, tag, attestation),
-                sound);
+        return new MergingMediaSource(false, false, playhead,
+                single(durationMs, video, renewal, tag, attestation, playhead), sound);
     }
 
     private static MediaSource single(final long durationMs, final SabrDataSource source,
                                       @Nullable final SabrRenewal renewal,
                                       @Nullable final Object tag,
-                                      final SabrAttestationState attestation) {
+                                      final SabrAttestationState attestation,
+                                      final SabrPlayhead playhead) {
         final TimelineIndex index = new TimelineIndex(durationMs);
         final int type = source.isAudio() ? C.TRACK_TYPE_AUDIO : C.TRACK_TYPE_VIDEO;
         return new ProgressiveMediaSource.Factory(
-                () -> source.forPlayback(durationMs, renewal, attestation),
+                () -> source.forPlayback(durationMs, renewal, attestation, playhead),
                 playerId -> new Mp4Reader(index, type))
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(0) {
                     @Override

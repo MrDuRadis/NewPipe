@@ -177,8 +177,26 @@ public final class SabrMp4Test {
         if (time < 0 || time >= 256) {
             throw new IOException("Unexpected fixture position");
         }
-        // Initialization is needed only if no initialized format was sent in field 2.
-        return response(audio, input.readTag() != 18, time < 128 ? 0 : 1);
+        // A cold seek starts at the requested time. On continuation, the first
+        // fragment can already be buffered while the player is still at zero.
+        if (input.readTag() != 18) {
+            return response(audio, true, time < 128 ? 0 : 1);
+        }
+        input.readByteArray();
+        if (input.readTag() != 26) {
+            throw new IOException("Missing buffered range");
+        }
+        final CodedInputStream range = CodedInputStream.newInstance(input.readByteArray());
+        while (!range.isAtEnd()) {
+            final int tag = range.readTag();
+            if (tag == 40 && range.readInt32() == 1) {
+                return response(audio, false, 1);
+            }
+            if (tag == 40 || !range.skipField(tag)) {
+                break;
+            }
+        }
+        throw new IOException("Unexpected buffered fragment");
     }
 
     private static SabrDataSource fixture(final boolean audio, final AtomicInteger calls)

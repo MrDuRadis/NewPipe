@@ -215,11 +215,11 @@ final class SabrWire {
 
     static byte[] initialRequest(final SabrTrack track, final byte[] config,
                                  final byte[] token) throws IOException {
-        return request(track, config, token, new SabrSession(track));
+        return request(track, config, token, new SabrSession(track), 0);
     }
 
     static byte[] request(final SabrTrack track, final byte[] config, final byte[] token,
-                          final SabrSession session) throws IOException {
+                          final SabrSession session, final long playerTimeMs) throws IOException {
         if (config.length == 0 || token.length == 0) {
             throw new IOException("Missing SABR configuration or token");
         }
@@ -238,7 +238,7 @@ final class SabrWire {
         });
         return encode(out -> {
             out.writeByteArray(1, encode(state -> {
-                state.writeInt64(28, session.endMs());
+                state.writeInt64(28, playerTimeMs);
                 state.writeInt32(40, track.audio ? 1 : 2);
             }));
             if (session.initialized()) {

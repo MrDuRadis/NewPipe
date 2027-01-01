@@ -58,6 +58,8 @@ public final class SabrDataSource extends BaseDataSource {
     private final long durationMs;
     private final long expirySeconds;
     private final LongSupplier nowMs;
+    @Nullable private final LongSupplier playhead;
+    private long requestStartedNanos;
     @Nullable private final SabrRenewal renewal;
     private final SabrAttestationState attestation;
     private SabrDataSource active = this;
@@ -90,6 +92,7 @@ public final class SabrDataSource extends BaseDataSource {
         super(true);
         this.nowMs = nowMs;
         this.durationMs = 0;
+        playhead = null;
         renewal = null;
         attestation = new SabrAttestationState();
         this.calls = calls;
@@ -110,8 +113,10 @@ public final class SabrDataSource extends BaseDataSource {
 
     private SabrDataSource(final SabrDataSource template, final long durationMs,
                            @Nullable final SabrRenewal renewal,
-                           final SabrAttestationState attestation) {
+                           final SabrAttestationState attestation,
+                           @Nullable final LongSupplier playhead) {
         super(true);
+        this.playhead = playhead;
         this.durationMs = durationMs;
         this.renewal = renewal;
         this.attestation = attestation;
@@ -151,10 +156,16 @@ public final class SabrDataSource extends BaseDataSource {
 
     SabrDataSource forPlayback(final long lengthMs, @Nullable final SabrRenewal refresh,
                                final SabrAttestationState state) {
+        return forPlayback(lengthMs, refresh, state, playhead);
+    }
+
+    SabrDataSource forPlayback(final long lengthMs, @Nullable final SabrRenewal refresh,
+                               final SabrAttestationState state,
+                               @Nullable final LongSupplier position) {
         if (lengthMs < 1 || lengthMs > Long.MAX_VALUE / 1000) {
             throw new IllegalArgumentException("Expected a finite SABR duration");
         }
-        return new SabrDataSource(this, lengthMs, refresh, state);
+        return new SabrDataSource(this, lengthMs, refresh, state, position);
     }
 
     boolean isAudio() {
@@ -339,12 +350,14 @@ public final class SabrDataSource extends BaseDataSource {
         final HttpUrl url = active.endpoint.newBuilder()
                 .setQueryParameter("rn", Long.toString(requestNumber))
                 .build();
+        final long playerTimeMs = session.playerTimeMs(
+                playhead == null ? -1 : playhead.getAsLong());
         final Request request = new Request.Builder()
                 .url(url)
                 .header("Accept", UMP)
                 .header("Accept-Encoding", "identity")
                 .post(new SessionBody(SabrWire.request(track, active.config, active.token,
-                        session)))
+                        session, playerTimeMs)))
                 .build();
         checkAttestation();
         final Call call = active.calls.newCall(request);
@@ -354,7 +367,8 @@ public final class SabrDataSource extends BaseDataSource {
         // admitted may finish; no shared lock is held during network I/O.
         checkAttestation();
         responseBytes = 0;
-        response = execute(call);
+        requestStartedNanos = System.nanoTime();
+        response = execute(call, playerTimeMs);
         checkCancelled();
         if (response.code() == 403) {
             // A sibling may have received a refusal while this HTTP request was in flight.
@@ -375,13 +389,13 @@ public final class SabrDataSource extends BaseDataSource {
         requestNumber++;
     }
 
-    private Response execute(final Call call) throws IOException {
+    private Response execute(final Call call, final long playerTimeMs) throws IOException {
         if (log == null || !log.enabled()) {
             return call.execute();
         }
         log.request(track.audio, requestNumber, track.itag, session.endMs(), session.lastSegment(),
-                active.proofDiagnostics);
-        final long start = System.nanoTime();
+                playerTimeMs, session.targetMs(), active.proofDiagnostics);
+        final long start = requestStartedNanos;
         final Response result;
         try {
             result = call.execute();
@@ -468,6 +482,27 @@ public final class SabrDataSource extends BaseDataSource {
         }
         try {
             cancelled.await(session.delayMs(), TimeUnit.MILLISECONDS);
+            // Pace only completed media. The response is closed and no network call
+            // or lock is held while playback catches up. Always honor explicit backoff.
+            if (playhead != null) {
+                final long started = System.nanoTime();
+                boolean waited = false;
+                while (true) {
+                    checkCancelled();
+                    checkAttestation();
+                    final long waitMs = session.readaheadWaitMs(playhead.getAsLong(),
+                            elapsedMs(requestStartedNanos));
+                    if (waitMs == 0) {
+                        break;
+                    }
+                    waited = true;
+                    final long pollMs = Math.max(25, Math.min(waitMs, 250));
+                    cancelled.await(pollMs, TimeUnit.MILLISECONDS);
+                }
+                if (waited) {
+                    record(SabrLog.Event.READAHEAD_WAIT_MS, elapsedMs(started));
+                }
+            }
         } catch (final InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new InterruptedIOException("Interrupted during SABR backoff");
