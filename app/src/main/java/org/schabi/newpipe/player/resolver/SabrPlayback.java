@@ -65,22 +65,25 @@ public final class SabrPlayback {
 
         public synchronized boolean claim(final PlayQueueItem item,
                                           @Nullable final MediaItemTag tag,
-                                          final SabrDataSource.ForbiddenException denied,
+                                          final SabrDataSource.ResponseFailure failure,
                                           final long positionMs) {
             final SabrLog log = StreamInfoTag.logOf(tag);
-            if (tag == null || log == null || !denied.isOpeningOf(log)
+            if (tag == null || log == null || !failure.isOpeningOf(log)
                     || forItem(item) != null || tag.getMaybeStreamInfo().isEmpty()) {
                 return false;
             }
             final var catalog = StreamCatalog.direct(tag.getMaybeStreamInfo().get());
             log.sources(catalog.getAudioStreams().size(), catalog.getVideoStreams().size(),
                     catalog.getVideoOnlyStreams().size());
+            final int code = failure.responseCode();
+            final int reason = failure instanceof SabrDataSource.ForbiddenException
+                    ? R.string.sabr_media_denied : R.string.sabr_media_incomplete;
             if (catalog.getAudioStreams().isEmpty() && catalog.getVideoStreams().isEmpty()) {
-                log.player(SabrLog.Event.RECOVERY_UNAVAILABLE, positionMs, 403);
+                log.player(SabrLog.Event.RECOVERY_UNAVAILABLE, positionMs, code);
                 return false;
             }
-            if (!log.useDirectOnStartup(R.string.sabr_media_denied, positionMs)) {
-                log.player(SabrLog.Event.RECOVERY_TOO_LATE, positionMs, 403);
+            if (!log.useDirectOnStartup(reason, positionMs, code)) {
+                log.player(SabrLog.Event.RECOVERY_TOO_LATE, positionMs, code);
                 return false;
             }
             direct.put(item, log);
@@ -102,7 +105,8 @@ public final class SabrPlayback {
 
         void resolvingDirect(final StreamCatalog catalog) {
             if (log != null) {
-                if (reason != R.string.sabr_media_denied) {
+                if (reason != R.string.sabr_media_denied
+                        && reason != R.string.sabr_media_incomplete) {
                     log.sources(catalog.getAudioStreams().size(), catalog.getVideoStreams().size(),
                             catalog.getVideoOnlyStreams().size());
                 }
@@ -111,7 +115,7 @@ public final class SabrPlayback {
         }
 
         static Selection direct(final SabrLog log) {
-            return new Selection(null, R.string.sabr_media_denied, log);
+            return new Selection(null, log.fallback(), log);
         }
 
         private Selection(@Nullable final MediaSource source, @StringRes final int reason) {

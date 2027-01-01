@@ -92,7 +92,17 @@ Each track logs its format number, media position and last segment when
 requesting data. `headersMs` measures the wait for response headers, including
 connection setup. `type` is a fixed category. `declaredBytes=-1` means no
 known length. `TRACK_BYTES` counts media bytes returned to the player for a
-response when it closes. Error bodies are never read for diagnostics.
+response when it closes. A `UMP_RESPONSE` entry records a fixed parser
+outcome, the number of part headers, their declared payload lengths, selected
+media bytes, selected/other format header counts and completed selected
+segments. `partSample` contains up to 16 numeric part type:length pairs;
+`itagSample` contains up to eight numeric format identifiers. These are framing
+metadata, not payload bytes. `EMPTY` indicates immediate EOF;
+`NO_SELECTED_HEADER` indicates a response without a selected media header;
+`MISSING_END` indicates a selected track without a complete segment at EOF.
+`TRUNCATED`, `IO_ERROR` and `INTERRUPTED_IO` retain the failure category only.
+A response closed before reaching EOF can have outcome `OPEN`.
+Error bodies are never read for diagnostics.
 `CALL_FAILED` contains a category only. Requests can still be in flight.
 After a startup 403, look for direct track counts, `DIRECT_FALLBACK`,
 `DIRECT_RESOLVE` and a subsequent first frame. A first frame on the direct
@@ -152,3 +162,17 @@ The quality menu shows the 403 fallback. The copied report should show
 that report confirms ordinary playback only. A successful SABR session
 requires `selected=SABR`, successful media responses and actual playback.
 The opt-in setting stays unchanged and turning it off invalidates the log.
+
+## Recovering from a response without complete UMP media
+
+Build 25a1 received HTTP 200 and UMP content on both initial tracks but
+neither returned any media bytes to the player. A clean EOF without a complete
+selected track is now a typed terminal error. Before playback starts, only an
+initial response with no returned media bytes may switch to a separately
+available direct source, using the existing per-item recovery guard. No POST
+is replayed. A continuation or a response that has already returned media
+bytes cannot claim startup recovery. Explicit protection checks, redirects,
+and other parser rejections remain unchanged. Look for the `UMP_RESPONSE`
+and `sabr_media_incomplete` fallback entries; `code=200` on
+`DIRECT_FALLBACK` indicates an accepted HTTP response with incomplete media,
+not a denial. No live media support is inferred from this fallback.
