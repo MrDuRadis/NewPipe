@@ -152,6 +152,16 @@ public final class SabrResolverTest {
         assertNull(second.source);
         assertEquals(R.string.sabr_web_no_config, first.reason);
         assertEquals(R.string.sabr_web_http_error, second.reason);
+        for (final var status : List.of(WebSabrSession.Status.MISSING_STATUS,
+                WebSabrSession.Status.LOGIN_REQUIRED, WebSabrSession.Status.UNPLAYABLE,
+                WebSabrSession.Status.PLAYER_ERROR, WebSabrSession.Status.UNKNOWN_STATUS)) {
+            final var choice = SabrPlayback.resolve(context, unavailable(status), null, null, null);
+            assertNull(choice.source);
+            final String report = SabrPlayback.report(context, choice.log);
+            assertTrue(report.contains("fallback=sabr_web_" + status.name()
+                    .toLowerCase(Locale.ROOT) + "\n"));
+            assertTrue(report.contains("extraction=" + status.name() + " selected=direct"));
+        }
         enable(false);
         assertEquals(0, SabrPlayback.resolve(context, missing, null, null, null).reason);
     }
