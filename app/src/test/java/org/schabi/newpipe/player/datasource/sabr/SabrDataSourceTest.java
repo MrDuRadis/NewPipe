@@ -319,6 +319,8 @@ public final class SabrDataSourceTest {
         assertTrue(report.contains("requests=1 denied403=1"));
         assertTrue(report.contains("audio REQUEST 0 itag=42 endMs=0 lastSegment=0"));
         assertTrue(report.contains("audio HTTP 403 rn=0 headersMs="));
+        assertTrue(report.contains("audio SUMMARY calls=1 httpErrors=1 callFailures=0"));
+        assertTrue(report.contains("audio OPEN_FAILED 0 lastCall=1"));
         assertTrue(report.contains("type=HTML declaredBytes="));
         assertTrue(report.contains("h2=false"));
         assertFalse(report.contains("text/html"));
@@ -1357,6 +1359,7 @@ public final class SabrDataSourceTest {
         assertNull(source.getUri());
         assertTrue(log.snapshot().contains("UMP_RESPONSE rn=0 outcome=COMPLETE"));
         assertTrue(log.snapshot().contains("UMP_RESPONSE rn=1 outcome=NO_SELECTED_HEADER"));
+        assertTrue(log.snapshot().contains("lastMediaEndMs=-1 lastMediaCall=0"));
     }
 
     @Test
@@ -1455,6 +1458,7 @@ public final class SabrDataSourceTest {
         assertThrows(IOException.class, () -> source.open(spec()));
         final String report = log.snapshot();
         assertTrue(report.contains("audio CALL_FAILED rn=0 waitMs="));
+        assertTrue(report.contains("audio SUMMARY calls=1 httpErrors=0 callFailures=1"));
         assertTrue(report.contains("kind=DNS"));
         assertFalse(report.contains("private.invalid"));
         assertFalse(report.contains("token"));
@@ -1757,6 +1761,14 @@ public final class SabrDataSourceTest {
                 assertEquals(2, audioScript.requests.size());
                 final String report = log.snapshot();
                 assertTrue(report.contains("video POLICY_RESUME_AT_MS 55000"));
+                assertTrue(report.contains("video SUMMARY calls=3 httpErrors=0 callFailures=0"
+                        + " waits=1"));
+                assertTrue(report.contains("lastMediaEndMs=60000 lastMediaCall=3"));
+                assertTrue(report.contains("lastMediaEndMs=69892 lastMediaCall=1"));
+                assertTrue(report.contains("call=5 aheadMs=4971"));
+                assertTrue(report.contains("call=5 deliveredBytes=0 lifetimeMs="));
+                assertTrue(report.contains("firstRequirement atMs="));
+                assertTrue(report.contains("video READ_FAILED 3 lastCall=5"));
                 assertTrue(report.contains("video ATTESTATION_REQUIRED rn=2"
                         + " requestPositionMs=55029 endMs=60000 lastSegment=10"));
                 assertTrue(report.contains("STREAM_PROTECTION(status=3 maxRetries=10)"

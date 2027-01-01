@@ -89,6 +89,7 @@ public final class SabrDataSource extends BaseDataSource {
     @Nullable private final SabrTrackBuffers buffers;
     @Nullable private volatile SabrTrackBuffers.Open publication;
     private long requestNumber;
+    private int logCall;
     @Nullable private SabrLog log;
     @Nullable private PoTokenDiagnostics proofDiagnostics;
     private boolean firstBytes;
@@ -180,7 +181,7 @@ public final class SabrDataSource extends BaseDataSource {
 
     private void record(final SabrLog.Event event, final long value) {
         if (log != null) {
-            log.track(track.audio, event, value);
+            log.track(track.audio, event, value, logCall);
         }
     }
 
@@ -510,14 +511,16 @@ public final class SabrDataSource extends BaseDataSource {
         if (log == null || !log.enabled()) {
             return call.execute();
         }
-        log.request(track.audio, requestNumber, track.itag, session.endMs(), session.lastSegment(),
-                playerTimeMs, session.targetMs(), active.proofDiagnostics, peer);
+        logCall = log.request(track.audio, requestNumber, track.itag, session.endMs(),
+                session.lastSegment(), playerTimeMs, session.targetMs(),
+                active.proofDiagnostics, peer);
         final long start = requestStartedNanos;
         final Response result;
         try {
             result = call.execute();
         } catch (final IOException error) {
-            log.failed(track.audio, requestNumber, elapsedMs(start), failure(call, error), trace);
+            log.failed(track.audio, requestNumber, elapsedMs(start), failure(call, error),
+                    trace, logCall);
             throw error;
         }
         // Never consume an error body. Retain fixed categories and numeric metadata only.
@@ -525,7 +528,7 @@ public final class SabrDataSource extends BaseDataSource {
         log.response(track.audio, requestNumber, result.code(), elapsedMs(start),
                 body == null ? SabrLog.BodyType.UNKNOWN : bodyType(body.contentType()),
                 body == null ? -1 : body.contentLength(), result.protocol() == Protocol.HTTP_2,
-                trace);
+                trace, logCall);
         return result;
     }
 
@@ -702,6 +705,7 @@ public final class SabrDataSource extends BaseDataSource {
         session = new SabrSession(track, spec.position);
         publication = buffers == null ? null : buffers.open(track, spec.position);
         firstBytes = false;
+        logCall = 0;
         record(SabrLog.Event.OPEN, spec.position);
         requestNumber = 0;
         transferInitializing(spec);
@@ -744,6 +748,9 @@ public final class SabrDataSource extends BaseDataSource {
                     return count;
                 }
                 // Only expose selected segments once this response has ended cleanly.
+                if (log != null && log.enabled() && session.receivedSegment()) {
+                    log.mediaEnd(track.audio, logCall, session);
+                }
                 if (publication != null) {
                     publication.publish(session);
                 }
@@ -757,7 +764,7 @@ public final class SabrDataSource extends BaseDataSource {
                 // Share only the explicit terminal requirement, not a pending or accepted state.
                 attestation.requireAttestation();
                 if (log != null) {
-                    log.attestationRequired(track.audio, requestNumber - 1, session);
+                    log.attestationRequired(track.audio, requestNumber - 1, session, logCall);
                 }
             }
             record(SabrLog.Event.READ_FAILED, requestNumber);
@@ -815,7 +822,8 @@ public final class SabrDataSource extends BaseDataSource {
     private void closeResponse() {
         if (response != null) {
             if (reader != null && log != null && log.enabled()) {
-                log.umpResponse(track.audio, requestNumber - 1, reader, active.proofDiagnostics);
+                log.umpResponse(track.audio, requestNumber - 1, reader, active.proofDiagnostics,
+                        logCall, responseBytes, elapsedMs(requestStartedNanos));
             }
             if (responseBytes > 0) {
                 record(SabrLog.Event.TRACK_BYTES, responseBytes);

@@ -60,7 +60,43 @@ player has already closed, use **Settings → Video and audio → Copy SABR log*
 in the same process. Paste the text into a message, review it and decide
 whether to send it. No upload is performed. No ADB or system log is needed.
 
-Log v3 includes a per-extraction WEB report, even when the player starts on a
+### Reading a v4 report
+
+The header keeps time to first frame and to first PLAYING in milliseconds
+from resolution. A missing event is -1. Buffering after PLAYING includes
+seeks. The first explicit requirement and first player error remain visible
+even when the event window drops intermediate lines. Compare their relative
+times (atMs) separately from the positions in the media.
+
+- Match REQUEST, HTTP or CALL_FAILED, RANGE and UMP_RESPONSE by call. This
+  local number increases across both tracks, reopens and renewals. The
+  protocol number rn starts at zero independently on each track. lastCall
+  on loader events identifies the preceding call, including during waits.
+  A blocked operation has no new call.
+- aheadMs is the selected range end minus the position sent. RANGE records
+  a clean response containing selected timed segments. The summary retains
+  the last such end per track (-1 if absent), even across opens. Compare
+  lastMediaCall with subsequent seeks. A clean range may still be pending
+  protection. deliveredBytes counts selected bytes at response close,
+  including partial bodies and initialization. lifetimeMs includes reader
+  stalls until close. Neither value measures network throughput.
+- PROGRESS samples the UI loop about every five seconds and on transitions
+  to playing, buffering or player error. Compare position, total buffered
+  duration, speed and decoder output counts between samples. A missing
+  decoder is -1. Counters may reset when a decoder is replaced and are
+  not totals for the item. A seek or a paused player changes interpretation.
+  Logs stay in memory and exporting still requires a manual copy.
+
+For a timing comparison use the same authorized VOD from zero twice, at
+1.0x and 0.75x, with the same device, connection, client and formats. Avoid
+seeks, pauses and quality changes. Stop each observation at the first
+failure or 90 s of media. Compare firstRequirement atMs relative to first
+PLAYING, requestPositionMs, range ends and decoder progress. If a requirement
+arrives before PLAYING, use the resolution clock. Keep each run separate.
+Do not retry a refused request. A timing correlation cannot identify the
+required proof.
+
+The report includes a per-extraction WEB report, even when the player starts on a
 direct stream. The relative event clock starts at resolution. The extractor
 line carries earlier durations in milliseconds and can come from cached
 stream information. `webMs` covers the optional WEB metadata path including

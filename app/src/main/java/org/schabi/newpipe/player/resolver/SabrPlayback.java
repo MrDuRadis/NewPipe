@@ -47,7 +47,7 @@ public final class SabrPlayback {
         final String build = suffix.matches("b[0-9]+a[0-9]+") ? suffix : "local";
         final String reason = log.fallback() == 0 ? "none"
                 : context.getResources().getResourceEntryName(log.fallback());
-        return "NewPipe SABR log v3 build=" + build + " api=" + Build.VERSION.SDK_INT
+        return "NewPipe SABR log v4 build=" + build + " api=" + Build.VERSION.SDK_INT
                 + " fallback=" + reason + "\n" + log.snapshot();
     }
 

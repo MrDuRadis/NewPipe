@@ -34,6 +34,38 @@ public final class SabrLog {
     }
 
     private final ArrayDeque<String> startup = new ArrayDeque<>();
+    // Retain a fixed-size summary even when the middle of the event log is evicted.
+    private static final class TrackStats {
+        private int calls;
+        private int waits;
+        private int httpErrors;
+        private int callFailures;
+        private long bytes;
+        private long lastMediaEndMs = -1;
+        private int lastMediaCall;
+        private UmpTrackReader.Outcome lastOutcome;
+
+        void appendTo(final StringBuilder result, final boolean audio) {
+            if (calls > 0) {
+                result.append('\n').append(label(audio)).append("SUMMARY calls=").append(calls)
+                        .append(" httpErrors=").append(httpErrors)
+                        .append(" callFailures=").append(callFailures)
+                        .append(" waits=").append(waits).append(" deliveredBytes=").append(bytes)
+                        .append(" lastMediaEndMs=").append(lastMediaEndMs)
+                        .append(" lastMediaCall=").append(lastMediaCall)
+                        .append(" lastUmp=").append(lastOutcome == null ? "NONE" : lastOutcome);
+            }
+        }
+    }
+
+    private final TrackStats audioStats = new TrackStats();
+    private final TrackStats videoStats = new TrackStats();
+    private long firstFrameMs = -1;
+    private long firstPlayingMs = -1;
+    private long lastSampleMs = -1;
+    private int bufferingAfterPlaying;
+    private String firstRequirement;
+    private String firstError;
     private int requests;
     private int denials;
     private boolean initiallyDirect;
@@ -99,11 +131,39 @@ public final class SabrLog {
         if (event == Event.READY || event == Event.FIRST_FRAME) {
             started = true;
         }
+        if (event == Event.FIRST_FRAME && firstFrameMs < 0) {
+            firstFrameMs = elapsed();
+        } else if (event == Event.PLAYING && firstPlayingMs < 0) {
+            firstPlayingMs = elapsed();
+        } else if (event == Event.BUFFERING && firstPlayingMs >= 0) {
+            bufferingAfterPlaying++;
+        } else if (event == Event.PLAYER_ERROR && firstError == null) {
+            firstError = "atMs=" + elapsed() + " posMs=" + positionMs + " code=" + code;
+        }
         add("player " + event + " posMs=" + positionMs + " code=" + code);
     }
 
-    void track(final boolean audio, final Event event, final long value) {
-        add((audio ? "audio " : "video ") + event + " " + value);
+    // Called by the existing UI progress loop. No additional timer or network activity.
+    public synchronized boolean sampleDue() {
+        return enabled() && (lastSampleMs < 0 || elapsed() - lastSampleMs >= 5000);
+    }
+
+    public synchronized void progress(final long position, final long bufferedMs,
+                                      final boolean playing, final boolean loading,
+                                      final float speed, final int audioOut, final int videoOut) {
+        lastSampleMs = elapsed();
+        add("player PROGRESS posMs=" + position + " bufferedMs=" + bufferedMs
+                + " playing=" + playing + " loading=" + loading + " speed=" + speed
+                + " audioOut=" + audioOut + " videoOut=" + videoOut);
+    }
+
+    public void seek(final long fromMs, final long toMs) {
+        add("player SEEK fromMs=" + fromMs + " toMs=" + toMs);
+    }
+
+    void track(final boolean audio, final Event event, final long value, final int lastCall) {
+        add(label(audio) + event + " " + value
+                + (lastCall == 0 ? "" : " lastCall=" + lastCall));
     }
 
     public void extraction(final WebSabrSession.Report report) {
@@ -128,41 +188,77 @@ public final class SabrLog {
         return audio ? "audio " : "video ";
     }
 
-    synchronized void request(final boolean audio, final long number, final int itag,
+    private TrackStats stats(final boolean audio) {
+        return audio ? audioStats : videoStats;
+    }
+
+    synchronized int request(final boolean audio, final long number, final int itag,
                               final long positionMs, final int segment,
                               final long playerTimeMs, final int targetMs,
                               @Nullable final PoTokenDiagnostics diagnostics,
                               @Nullable final SabrTrackBuffers.Snapshot peer) {
         requests++;
+        stats(audio).calls++;
         add(label(audio) + "REQUEST " + number + " itag=" + itag
                 + " endMs=" + positionMs + " lastSegment=" + segment
                 + " playerTimeMs=" + playerTimeMs + " targetMs=" + targetMs
                 + (peer == null ? "" : " peerItag=" + peer.track.itag
                 + " peerEndMs=" + peer.endMs + " peerLastSegment=" + peer.lastSegment)
+                + " call=" + requests + " aheadMs=" + (positionMs - playerTimeMs)
                 + proof(diagnostics));
+        return requests;
     }
 
     synchronized void response(final boolean audio, final long number, final int code,
                                final long waitMs, final BodyType type, final long length,
-                               final boolean http2, final SabrCallTrace trace) {
+                               final boolean http2, final SabrCallTrace trace, final int call) {
+        if (code != 200) {
+            stats(audio).httpErrors++;
+        }
         if (code == 403) {
             denials++;
         }
         add(label(audio) + "HTTP " + code + " rn=" + number + " headersMs=" + waitMs
                 + " type=" + type + " declaredBytes=" + length + " h2=" + http2
-                + trace.connectionInfo());
+                + trace.connectionInfo() + " call=" + call);
     }
 
-    void attestationRequired(final boolean audio, final long number, final SabrSession session) {
-        add(label(audio) + "ATTESTATION_REQUIRED rn=" + number
+    synchronized void attestationRequired(final boolean audio, final long number,
+                                          final SabrSession session, final int call) {
+        final String detail = label(audio) + "ATTESTATION_REQUIRED rn=" + number
                 + " requestPositionMs=" + session.requestPositionMs()
-                + " endMs=" + session.endMs() + " lastSegment=" + session.lastSegment());
+                + " endMs=" + session.endMs() + " lastSegment=" + session.lastSegment()
+                + " call=" + call;
+        if (firstRequirement == null) {
+            firstRequirement = "atMs=" + elapsed() + " " + detail;
+        }
+        add(detail);
     }
 
-    void umpResponse(final boolean audio, final long number, final UmpTrackReader reader,
-                     @Nullable final PoTokenDiagnostics diagnostics) {
+    synchronized void umpResponse(final boolean audio, final long number,
+                                  final UmpTrackReader reader,
+                                  @Nullable final PoTokenDiagnostics diagnostics,
+                                  final int call, final long delivered, final long lifetimeMs) {
+        final TrackStats summary = stats(audio);
+        summary.bytes += delivered;
+        summary.lastOutcome = reader.outcome();
+        if (reader.outcome() == UmpTrackReader.Outcome.POLICY_WAIT
+                || reader.outcome() == UmpTrackReader.Outcome.CONTROL_WAIT
+                || reader.outcome() == UmpTrackReader.Outcome.PROTECTION_PENDING_WAIT) {
+            summary.waits++;
+        }
         add(label(audio) + "UMP_RESPONSE rn=" + number + " " + reader.diagnostics()
-                + proof(diagnostics));
+                + " call=" + call + " deliveredBytes=" + delivered
+                + " lifetimeMs=" + lifetimeMs + proof(diagnostics));
+    }
+
+    // A partially read body may have supplied bytes. Only clean EOF publishes a range.
+    synchronized void mediaEnd(final boolean audio, final int call, final SabrSession session) {
+        final TrackStats summary = stats(audio);
+        summary.lastMediaEndMs = session.endMs();
+        summary.lastMediaCall = call;
+        add(label(audio) + "RANGE call=" + call + " endMs=" + session.endMs()
+                + " lastSegment=" + session.lastSegment());
     }
 
     private static String proof(@Nullable final PoTokenDiagnostics diagnostics) {
@@ -176,10 +272,11 @@ public final class SabrLog {
                 + " webViewIntegrityConfig=" + value.webViewIntegrityConfig();
     }
 
-    void failed(final boolean audio, final long number, final long waitMs, final Failure kind,
-                final SabrCallTrace trace) {
+    synchronized void failed(final boolean audio, final long number, final long waitMs,
+                             final Failure kind, final SabrCallTrace trace, final int call) {
+        stats(audio).callFailures++;
         add(label(audio) + "CALL_FAILED rn=" + number + " waitMs=" + waitMs + " kind=" + kind
-                + trace.failureInfo());
+                + trace.failureInfo() + " call=" + call);
     }
 
     private synchronized void add(final String entry) {
@@ -212,6 +309,17 @@ public final class SabrLog {
                 .append(" initial=").append(initiallyDirect ? "direct" : "SABR")
                 .append(" requests=").append(requests).append(" denied403=").append(denials)
                 .append(" elapsedMs=").append(elapsed()).append(" dropped=").append(removed);
+        result.append(" firstFrameMs=").append(firstFrameMs)
+                .append(" firstPlayingMs=").append(firstPlayingMs)
+                .append(" bufferingAfterPlaying=").append(bufferingAfterPlaying);
+        videoStats.appendTo(result, false);
+        audioStats.appendTo(result, true);
+        if (firstRequirement != null) {
+            result.append("\nfirstRequirement ").append(firstRequirement);
+        }
+        if (firstError != null) {
+            result.append("\nfirstPlayerError ").append(firstError);
+        }
         for (final String entry : startup) {
             result.append('\n').append(entry);
         }

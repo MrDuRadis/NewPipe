@@ -470,6 +470,10 @@ final class UmpTrackReader {
         }
     }
 
+    Outcome outcome() {
+        return outcome;
+    }
+
     // Only numeric protocol metadata and fixed outcomes are exported. No body bytes or IDs.
     String diagnostics() {
         return "outcome=" + outcome + " parts=" + parts

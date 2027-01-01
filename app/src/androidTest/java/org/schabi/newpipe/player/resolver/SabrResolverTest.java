@@ -315,7 +315,7 @@ public final class SabrResolverTest {
         assertEquals(URL, direct.getMediaItem().localConfiguration.uri.toString());
         final var report = SabrPlayback.report(context, log);
         assertTrue(report.contains("selected=direct"));
-        assertTrue(report.startsWith("NewPipe SABR log v3 "));
+        assertTrue(report.startsWith("NewPipe SABR log v4 "));
         assertTrue(report.contains("selected=direct initial=SABR"));
         assertTrue(report.contains("DIRECT_OPTIONS audio=0 muxed=1 videoOnly=0"));
         assertTrue(report.contains("DIRECT_FALLBACK posMs=5307 code=403"));

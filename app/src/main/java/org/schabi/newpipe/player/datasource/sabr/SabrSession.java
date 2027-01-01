@@ -370,6 +370,10 @@ final class SabrSession {
         return sampleMs;
     }
 
+    boolean receivedSegment() {
+        return receivedSegment;
+    }
+
     int targetMs() {
         return targetMs;
     }

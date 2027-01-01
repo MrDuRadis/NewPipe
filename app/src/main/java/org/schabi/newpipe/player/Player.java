@@ -1037,8 +1037,28 @@ public final class Player implements PlaybackListener, Listener {
             return;
         }
 
+        final SabrLog log = StreamInfoTag.logOf(currentMetadata);
+        if (log != null && log.sampleDue()) {
+            recordProgress(log);
+        }
         onUpdateProgress(Math.max((int) simpleExoPlayer.getCurrentPosition(), 0),
                 (int) simpleExoPlayer.getDuration(), simpleExoPlayer.getBufferedPercentage());
+    }
+
+    private void recordProgress(final SabrLog log) {
+        final var audio = simpleExoPlayer.getAudioDecoderCounters();
+        final var video = simpleExoPlayer.getVideoDecoderCounters();
+        if (audio != null) {
+            audio.ensureUpdated();
+        }
+        if (video != null) {
+            video.ensureUpdated();
+        }
+        log.progress(simpleExoPlayer.getCurrentPosition(),
+                simpleExoPlayer.getTotalBufferedDuration(), simpleExoPlayer.isPlaying(),
+                simpleExoPlayer.isLoading(), simpleExoPlayer.getPlaybackParameters().speed,
+                audio == null ? -1 : audio.renderedOutputBufferCount,
+                video == null ? -1 : video.renderedOutputBufferCount);
     }
 
     private Disposable getProgressUpdateDisposable() {
@@ -1084,6 +1104,10 @@ public final class Player implements PlaybackListener, Listener {
     private void recordPlayback(final SabrLog.Event event, final int code) {
         final SabrLog log = StreamInfoTag.logOf(currentMetadata);
         if (log != null) {
+            if (log.enabled() && !exoPlayerIsNull() && (event == SabrLog.Event.PLAYER_ERROR
+                    || event == SabrLog.Event.BUFFERING || event == SabrLog.Event.PLAYING)) {
+                recordProgress(log);
+            }
             log.player(event, exoPlayerIsNull() ? -1 : simpleExoPlayer.getCurrentPosition(), code);
         }
     }
@@ -1498,6 +1522,10 @@ public final class Player implements PlaybackListener, Listener {
                     break;
                 }
             case DISCONTINUITY_REASON_SEEK:
+                final SabrLog log = StreamInfoTag.logOf(currentMetadata);
+                if (log != null && oldPosition.mediaItemIndex == newIndex) {
+                    log.seek(oldPosition.positionMs, newPosition.positionMs);
+                }
                 if (DEBUG) {
                     Log.d(TAG, "ExoPlayer - onSeekProcessed() called");
                 }
