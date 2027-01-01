@@ -273,16 +273,19 @@ public final class SabrMp4Test {
 
     private static final int FRAGMENTS = 32;
     private static final int BATCH_MS = FRAGMENTS * 128;
-    private static final int BATCHES = 17;
-    private static final int POLICY_REQUEST = 15; // 61.44 s buffered in the long fixture.
+    private static final int BATCHES = 23; // 94.208 s at normal playback speed.
+    private static final int VIDEO_GAP = 15; // 61.440 s buffered.
+    private static final int AUDIO_GAP = 17; // 69.632 s buffered.
     private static final int DURATION_MS = BATCHES * BATCH_MS;
 
     // Repeat the first self-contained fragment with consecutive mfhd sequence
     // numbers and tfdt v1 decode times. The source samples themselves are unchanged.
     private static SabrDataSource continuousTrack(final boolean audio, final int batches,
                                                    final AtomicInteger calls,
-                                                   final AtomicLong lastPlayhead)
+                                                   final AtomicLong lastPlayhead,
+                                                   final boolean requireAttestation)
             throws IOException {
+        final int gap = audio ? AUDIO_GAP : VIDEO_GAP;
         final byte[] mp4 = Base64.decode(audio ? SILENCE : BLACK, Base64.DEFAULT);
         final int itag = audio ? 42 : 43;
         final int first = audio ? 692 : 732;
@@ -294,7 +297,7 @@ public final class SabrMp4Test {
 
         final OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
             final int request = calls.getAndIncrement();
-            final int index = request > POLICY_REQUEST ? request - 1 : request;
+            final int index = request > gap ? request - 1 : request;
             final String expectedHost = audio || index == 0
                     ? "fixture.googlevideo.com" : "video.googlevideo.com";
             final var url = chain.request().url();
@@ -319,19 +322,30 @@ public final class SabrMp4Test {
             }
             final long previousMs = lastPlayhead.getAndSet(positionMs);
             // The fixture only resumes once the 15 s target has drawn down to 5 s.
-            if (request == POLICY_REQUEST + 1 && (positionMs < previousMs + 2000
-                    || positionMs < POLICY_REQUEST * BATCH_MS - 5000
-                    || positionMs >= POLICY_REQUEST * BATCH_MS)) {
+            if (request == gap + 1 && (positionMs < previousMs + 2000
+                    || positionMs < gap * BATCH_MS - 5000
+                    || positionMs >= gap * BATCH_MS)) {
                 throw new IOException("Policy request outside the buffered resume window");
             }
 
             final Buffer output = new Buffer();
-            if (request == POLICY_REQUEST) {
-                // b53a1: audio has only controls and video contains another itag.
+            if (requireAttestation && request == gap + 1) {
+                if (audio) {
+                    throw new IOException("Unexpected audio POST after video refusal");
+                }
+                // b60a1: HTTP 200, no video, status 3 with maxRetries=10.
+                write(output, 47, 0, 58, 4, 8, 3, 16, 10);
+                return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                        .code(200).message("required")
+                        .body(ResponseBody.create(output.readByteArray(),
+                                MediaType.get("application/vnd.yt-ump"))).build();
+            }
+            if (request == gap) {
+                // Both paths start with the same gap. Video receives only the audio itag.
                 write(output, 47, 0, 58, 2, 8, 2, 52, 0, 53, 0,
                         35, 13, 8, 152, 117, 16, 152, 117, 24, 224, 212, 3, 58, 1, 56);
                 if (!audio) {
-                    write(output, 20, 8, 8, 3, 18, 1, 'v', 24, 251, 1,
+                    write(output, 20, 7, 8, 3, 18, 1, 'v', 24, 42,
                             21, 2, 3, 99, 22, 1, 3);
                 }
                 return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
@@ -339,8 +353,10 @@ public final class SabrMp4Test {
                         .body(ResponseBody.create(output.readByteArray(),
                                 MediaType.get("application/vnd.yt-ump"))).build();
             }
-            // All media responses confirm the stream with 15 s targets.
-            write(output, 58, 2, 8, 1, 35, 10, 8, 152, 117, 16, 152, 117, 24, 224, 212, 3);
+            // Long fixtures start pending. Only the success path supplies confirmed media
+            // after the gap. Keep the short offline preflight confirmed throughout.
+            final int status = batches == BATCHES && request < gap ? 2 : 1;
+            write(output, 58, 2, 8, status, 35, 10, 8, 152, 117, 16, 152, 117, 24, 224, 212, 3);
             if (index == 0) {
                 if (!audio) {
                     // b49a1 failed when a redirect preceded the format metadata.
@@ -376,19 +392,31 @@ public final class SabrMp4Test {
         // long playback test exercises paced requests across that boundary.
         final int batches = 3;
         return SabrMediaSource.create(batches * BATCH_MS,
-                continuousTrack(true, batches, new AtomicInteger(), new AtomicLong()),
-                continuousTrack(false, batches, new AtomicInteger(), new AtomicLong()));
+                continuousTrack(true, batches, new AtomicInteger(), new AtomicLong(), false),
+                continuousTrack(false, batches, new AtomicInteger(), new AtomicLong(), false));
     }
 
     @Test
     public void playsBothTracksPastOneMinuteWithoutRebuffering() throws Exception {
+        playThroughGap(false);
+    }
+
+    @Test
+    public void reportsAttestationAtVideoBoundaryWithoutRetryOrFallback() throws Exception {
+        playThroughGap(true);
+    }
+
+    private void playThroughGap(final boolean required) throws Exception {
         final var audioCalls = new AtomicInteger();
         final var videoCalls = new AtomicInteger();
         final var audioPosition = new AtomicLong();
         final var videoPosition = new AtomicLong();
-        final var source = SabrMediaSource.create(DURATION_MS,
-                continuousTrack(true, BATCHES, audioCalls, audioPosition),
-                continuousTrack(false, BATCHES, videoCalls, videoPosition));
+        final var audio = continuousTrack(true, BATCHES, audioCalls, audioPosition, required);
+        final var video = continuousTrack(false, BATCHES, videoCalls, videoPosition, required);
+        final var log = new SabrLog(null, false);
+        audio.attachLog(log);
+        video.attachLog(log);
+        final var source = SabrMediaSource.create(DURATION_MS, audio, video);
         final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         final var reference = new AtomicReference<ExoPlayer>();
         final var failure = new AtomicReference<PlaybackException>();
@@ -406,6 +434,7 @@ public final class SabrMp4Test {
 
                     @Override
                     public void onPlayerError(final PlaybackException error) {
+                        endMs.set(player.getCurrentPosition());
                         failure.set(error);
                         done.countDown();
                     }
@@ -431,7 +460,7 @@ public final class SabrMp4Test {
                 player.prepare();
                 player.play();
             });
-            if (!done.await(110, TimeUnit.SECONDS)) {
+            if (!done.await(135, TimeUnit.SECONDS)) {
                 final var snapshot = new AtomicReference<String>();
                 instrumentation.runOnMainSync(() -> {
                     final var player = reference.get();
@@ -445,6 +474,25 @@ public final class SabrMp4Test {
                         + " audioCalls=" + audioCalls.get() + " audioMs=" + audioPosition.get()
                         + " videoCalls=" + videoCalls.get() + " videoMs=" + videoPosition.get());
             }
+            if (required) {
+                assertEquals(1, selected.get());
+                assertNotNull("Unexpected natural completion", failure.get());
+                final var cause = SabrDataSource.ResponseFailure.find(failure.get());
+                assertTrue("Wrong player error", cause instanceof SabrDataSource.ProtectionFailure
+                        && ((SabrDataSource.ProtectionFailure) cause).isAttestationRequired());
+                final long boundary = VIDEO_GAP * BATCH_MS;
+                assertTrue("Unexpected stop at " + endMs.get(),
+                        endMs.get() >= boundary - 1000 && endMs.get() <= boundary + 500);
+                assertEquals(VIDEO_GAP + 2, videoCalls.get());
+                assertEquals(AUDIO_GAP + 1, audioCalls.get());
+                final String events = log.snapshot();
+                assertTrue(events.contains("video ATTESTATION_REQUIRED rn=" + (VIDEO_GAP + 1)));
+                assertTrue(events.contains("audio POLICY_RESUME_AT_MS "
+                        + (AUDIO_GAP * BATCH_MS - 5000)));
+                assertTrue(events.contains("audio ATTESTATION_BLOCKED " + (AUDIO_GAP + 1)));
+                assertEquals(0, log.fallback());
+                return;
+            }
             if (failure.get() != null) {
                 throw new AssertionError("Continuous playback failed", failure.get());
             }
@@ -456,7 +504,7 @@ public final class SabrMp4Test {
             // The final request is due with about 15 s left in the existing buffer.
             for (final long time : new long[]{audioPosition.get(), videoPosition.get()}) {
                 assertTrue("Unexpected position at last request " + time,
-                        time >= 50000 && time < 62000);
+                        time >= DURATION_MS - BATCH_MS - 15000L && time < DURATION_MS - BATCH_MS);
             }
         } finally {
             if (reference.get() != null) {
