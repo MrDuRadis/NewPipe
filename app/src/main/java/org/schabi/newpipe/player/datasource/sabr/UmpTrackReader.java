@@ -25,12 +25,15 @@ final class UmpTrackReader {
     private static final int SERVER_ERROR = 44;
     private static final int SEEK = 45;
     private static final int RELOAD = 46;
+    private static final int CONTEXT_UPDATE = 57;
     private static final int PROTECTION = 58;
+    private static final int SNACKBAR = 67;
     private static final int MAX_PART = 16 * 1024 * 1024;
     private static final int MAX_METADATA = 64 * 1024;
     private static final int MAX_PARTS = 65536;
     private static final int LOG_PARTS = 16;
     private static final int LOG_HEADERS = 8;
+    private static final int LOG_CONTROLS = 6;
 
     enum Outcome {
         OPEN, COMPLETE, EMPTY, NO_SELECTED_HEADER, MISSING_END, TRUNCATED, INTERRUPTED_IO, IO_ERROR
@@ -63,6 +66,8 @@ final class UmpTrackReader {
     private int otherHeaders;
     private final StringBuilder partSample = new StringBuilder();
     private final StringBuilder headerSample = new StringBuilder();
+    private int controlParts;
+    private final StringBuilder controlSample = new StringBuilder();
 
     UmpTrackReader(final InputStream source, final SabrTrack track) {
         this(source, track, null);
@@ -156,10 +161,16 @@ final class UmpTrackReader {
                 break;
             case NEXT_REQUEST_POLICY:
                 if (session != null) {
-                    session.policy(metadata(length));
+                    final byte[] policy = metadata(length);
+                    recordControl(type, policy);
+                    session.policy(policy);
                 } else {
-                    discard(length);
+                    readControl(type, length);
                 }
+                break;
+            case CONTEXT_UPDATE:
+            case SNACKBAR:
+                readControl(type, length);
                 break;
             case FORMAT_METADATA:
                 if (session != null) {
@@ -256,7 +267,27 @@ final class UmpTrackReader {
         sample.append(value);
     }
 
-    // Only numeric framing metadata and fixed outcomes are exported. No body bytes or IDs.
+    private void readControl(final int type, final int length) throws IOException {
+        if (controlParts >= LOG_CONTROLS) {
+            controlParts++;
+            discard(length);
+        } else if (length > MAX_METADATA) {
+            controlParts++;
+            appendSample(controlSample, type + ":TOO_LARGE");
+            discard(length);
+        } else {
+            recordControl(type, metadata(length));
+        }
+    }
+
+    private void recordControl(final int type, final byte[] payload) {
+        controlParts++;
+        if (controlParts <= LOG_CONTROLS) {
+            appendSample(controlSample, UmpControlDiagnostics.describe(type, payload));
+        }
+    }
+
+    // Only numeric protocol metadata and fixed outcomes are exported. No body bytes or IDs.
     String diagnostics() {
         return "outcome=" + outcome + " parts=" + parts
                 + " declaredPayloadBytes=" + declaredPayloadBytes
@@ -264,7 +295,8 @@ final class UmpTrackReader {
                 + " selectedEnds=" + selectedEnds + " otherHeaders=" + otherHeaders
                 + " partSample=" + sample(partSample, parts > LOG_PARTS)
                 + " itagSample="
-                + sample(headerSample, selectedHeaders + otherHeaders > LOG_HEADERS);
+                + sample(headerSample, selectedHeaders + otherHeaders > LOG_HEADERS)
+                + " controls=" + sample(controlSample, controlParts > LOG_CONTROLS);
     }
 
     private static String sample(final StringBuilder values, final boolean omitted) {

@@ -176,3 +176,13 @@ and other parser rejections remain unchanged. Look for the `UMP_RESPONSE`
 and `sabr_media_incomplete` fallback entries; `code=200` on
 `DIRECT_FALLBACK` indicates an accepted HTTP response with incomplete media,
 not a denial. No live media support is inferred from this fallback.
+
+Build 26a1 returned the same three control types on both tracks:
+57 (SABR_CONTEXT_UPDATE), 67 (SNACKBAR_MESSAGE) and 35 (NEXT_REQUEST_POLICY).
+The `controls` summary records up to six fixed control descriptions with
+numeric fields, booleans and presence flags only. Missing integers are -1;
+missing booleans are absent. An opaque context value, playback cookie, video
+identifier, or unknown field is never included. Malformed ignored controls
+are recorded as INVALID_METADATA without changing playback behavior.
+These diagnostics do not implement context exchange, replay the request, or
+infer the meaning of the snackbar identifier.
