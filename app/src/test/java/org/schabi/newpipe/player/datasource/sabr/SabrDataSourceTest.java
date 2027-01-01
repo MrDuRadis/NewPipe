@@ -290,14 +290,34 @@ public final class SabrDataSourceTest {
     }
 
     @Test
+    public void openingDenialIsTypedAndDoesNotRepeatThePost() throws IOException {
+        final Script script = new Script((byte[]) null);
+        final var log = new SabrLog(null, true);
+        final var source = source(script);
+        source.attachLog(log);
+        final var denied = assertThrows(SabrDataSource.ForbiddenException.class,
+                () -> source.open(spec()));
+        assertSame(denied, SabrDataSource.ForbiddenException.find(new IOException(denied)));
+        assertNull(SabrDataSource.ForbiddenException.find(new IOException("SABR HTTP 403")));
+        assertTrue(denied.isOpeningOf(log));
+        assertTrue(!denied.isOpeningOf(new SabrLog(null, true)));
+        assertNull(source.getUri());
+        assertEquals(1, script.requests.size());
+        assertTrue(log.snapshot().contains("audio HTTP 403"));
+        assertTrue(log.snapshot().contains("audio OPEN_FAILED"));
+    }
+
+    @Test
     public void stopsOnDeniedContinuationWithoutRetry() throws IOException {
         final Script script = new Script(join(initial(2), segment(1, 0, 12)), null);
         final SabrLog log = new SabrLog(null, true);
         final SabrDataSource source = source(script);
         source.attachLog(log);
         source.open(spec());
-        assertEquals("SABR HTTP 403",
-                assertThrows(IOException.class, () -> drain(source)).getMessage());
+        final var denied = assertThrows(SabrDataSource.ForbiddenException.class,
+                () -> drain(source));
+        assertEquals("SABR HTTP 403", denied.getMessage());
+        assertTrue(!denied.isOpeningOf(log));
         assertThrows(IOException.class, () -> drain(source));
         assertNull(source.getUri());
         assertEquals(2, script.requests.size());

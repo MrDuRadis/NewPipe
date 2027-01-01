@@ -168,6 +168,32 @@ public final class SabrDataSource extends BaseDataSource {
                 && "1".equals(spec.httpRequestHeaders.get("Icy-MetaData"))));
     }
 
+    /** Distinguish a media denial from generic I/O failures that reload the queue. */
+    public static final class ForbiddenException extends IOException {
+        @Nullable private final transient SabrLog opening;
+
+        public ForbiddenException(@Nullable final SabrLog opening) {
+            super("SABR HTTP 403");
+            this.opening = opening;
+        }
+
+        public boolean isOpeningOf(@Nullable final SabrLog candidate) {
+            return opening != null && opening == candidate;
+        }
+
+        @Nullable
+        public static ForbiddenException find(final Throwable error) {
+            Throwable cause = error;
+            for (int depth = 0; cause != null && depth < 8; depth++) {
+                if (cause instanceof ForbiddenException denied) {
+                    return denied;
+                }
+                cause = cause.getCause();
+            }
+            return null;
+        }
+    }
+
     /** A local expiry is distinct from a denial returned by the server. */
     public static final class ExpiredSessionException extends IOException {
         ExpiredSessionException() {
@@ -225,6 +251,10 @@ public final class SabrDataSource extends BaseDataSource {
         response = call.execute();
         record(SabrLog.Event.HTTP, response.code());
         checkCancelled();
+        if (response.code() == 403) {
+            // Never retry or renew here. Only an initial open may offer a different source.
+            throw new ForbiddenException(requestNumber == 0 && active == this ? log : null);
+        }
         if (response.code() != 200) {
             throw new IOException("SABR HTTP " + response.code());
         }

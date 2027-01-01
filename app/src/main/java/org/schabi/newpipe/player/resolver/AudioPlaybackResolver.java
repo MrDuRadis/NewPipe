@@ -16,6 +16,7 @@ import org.schabi.newpipe.player.stream.AudioStream;
 import org.schabi.newpipe.player.stream.Stream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.player.stream.VideoStream;
+import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
 import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
@@ -49,12 +50,18 @@ public class AudioPlaybackResolver implements PlaybackResolver {
     @Override
     @Nullable
     public MediaSource resolve(@NonNull final StreamInfo info) {
+        return resolve(info, null);
+    }
+
+    @Nullable
+    public MediaSource resolve(@NonNull final StreamInfo info, @Nullable final SabrLog denied) {
         final MediaSource liveSource = PlaybackResolver.maybeBuildLiveMediaSource(dataSource, info);
         if (liveSource != null) {
             return liveSource;
         }
 
-        final var web = SabrPlayback.resolve(context, info, audioTrack, null, null);
+        final var web = denied != null ? SabrPlayback.Selection.direct(denied)
+                : SabrPlayback.resolve(context, info, audioTrack, null, null);
         if (web.source != null) {
             return web.source;
         }

@@ -47,6 +47,7 @@ import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
 import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
 import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
+import org.schabi.newpipe.player.playqueue.PlayQueueItem;
 import org.schabi.newpipe.player.stream.StreamCatalog;
 import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.player.ui.VideoQualityMenu;
@@ -216,18 +217,69 @@ public final class SabrResolverTest {
         assertNull(SabrPlayback.resolve(context, missing, null, null, null).log);
     }
 
+    private static UriMuxedStream directVideo() {
+        final var muxedVideo = new BaseVideoStreamImpl(null, null, null, false,
+                VideoMediaFormat.MP4, BaseVideoStream.ProjectionType.RECTANGULAR,
+                null, 1280, 720, 30, "avc1.4d401f", false);
+        return new UriMuxedStream("primary", null, null,
+                List.of(muxedVideo), null, null, null,
+                endpoint(HttpDeliverySource.HttpMethod.GET), StreamingProtocol.PROGRESSIVE);
+    }
+
+    @Test
+    public void recoversOnlyTheDeniedQueueEntryAndKeepsItsLog() {
+        final var data = new PlayerDataSource(context, null);
+        final var player = videoPlayer(data);
+        final var info = info("Ag==");
+        info.setStreams(List.of(info.getStreams().get(0), directVideo()));
+        final var item = new PlayQueueItem(info);
+        final var other = new PlayQueueItem(info);
+        final var recovery = new SabrPlayback.Recovery();
+        final var active = tag(player.resolve(info), info);
+        final var log = StreamInfoTag.logOf(active);
+        final var denial = new SabrDataSource.ForbiddenException(log);
+        assertFalse(recovery.claim(other, tag(player.resolve(info), info), denial, 0));
+        assertTrue(recovery.claim(item, active, denial, 5307));
+        assertFalse(recovery.claim(item, active, denial, 5307));
+        assertNull(recovery.forItem(other));
+
+        final var direct = player.resolve(info, recovery.forItem(item));
+        final var directTag = MediaItemTag.from(direct.getMediaItem()).get();
+        assertSame(log, StreamInfoTag.logOf(directTag));
+        assertEquals(R.string.sabr_media_denied,
+                directTag.getMaybeQuality().get().getSabrFallback());
+        assertEquals(URL, direct.getMediaItem().localConfiguration.uri.toString());
+        final var report = SabrPlayback.report(context, log);
+        assertTrue(report.contains("selected=direct"));
+        assertTrue(report.contains("DIRECT_FALLBACK posMs=5307 code=403"));
+        assertNotNull(tag(player.resolve(info, recovery.forItem(other)), info));
+        SabrLog.reset();
+        assertNull(recovery.forItem(item));
+    }
+
+    @Test
+    public void refusesFallbackWithoutADirectSourceOrAfterReady() {
+        final var info = info("Ag==");
+        final var player = videoPlayer(new PlayerDataSource(context, null));
+        final var item = new PlayQueueItem(info);
+        final var recovery = new SabrPlayback.Recovery();
+        final var active = tag(player.resolve(info), info);
+        final var log = StreamInfoTag.logOf(active);
+        final var denial = new SabrDataSource.ForbiddenException(log);
+        assertFalse(recovery.claim(item, active, denial, 0));
+        info.setStreams(List.of(info.getStreams().get(0), directVideo()));
+        log.player(SabrLog.Event.READY, 0, 3);
+        assertFalse(recovery.claim(item, active, denial, 1000));
+        assertNull(recovery.forItem(item));
+    }
+
     @Test
     public void showsTheActualFallbackWithoutChangingQualityIndices() {
         final var data = new PlayerDataSource(context, null);
         final var player = videoPlayer(data);
         final var info = info("Ag==");
         final var manifest = (YoutubeSabrStream) info.getStreams().get(0);
-        final var muxedVideo = new BaseVideoStreamImpl(null, null, null, false,
-                VideoMediaFormat.MP4, BaseVideoStream.ProjectionType.RECTANGULAR,
-                null, 1280, 720, 30, "avc1.4d401f", false);
-        final var direct = new UriMuxedStream("primary", null, null,
-                List.of(muxedVideo), null, null, null,
-                endpoint(HttpDeliverySource.HttpMethod.GET), StreamingProtocol.PROGRESSIVE);
+        final var direct = directVideo();
         info.setStreams(List.of(direct));
         final var directTag = MediaItemTag.from(player.resolve(info).getMediaItem()).get();
         assertEquals(R.string.sabr_no_session,

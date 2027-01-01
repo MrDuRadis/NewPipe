@@ -178,6 +178,8 @@ jobs:
               "resolvesWebInBothPlayersAndPreservesQueueMetadata",
               "showsTheActualFallbackWithoutChangingQualityIndices",
               "distinguishesWebFailuresForEachItem",
+              "recoversOnlyTheDeniedQueueEntryAndKeepsItsLog",
+              "refusesFallbackWithoutADirectSourceOrAfterReady",
               "invalidatesOnlyStreamEntriesForTheSelectedService",
               "exportsOnlyTheActiveItemWithoutIdentifiersOrCredentials",
               "fallsBackBeforePlaybackWhenWebSessionIsIncomplete",

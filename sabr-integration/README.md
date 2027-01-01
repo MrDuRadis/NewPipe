@@ -102,3 +102,20 @@ Check both the extraction outcome and the selected source. If SABR was
 selected, check media HTTP events, first bytes, a rendered frame and
 playback beyond the previous interruption. The request change alone does
 not demonstrate that YouTube will offer the stream.
+
+## Recovering from a denied initial media request
+
+A 20a1 device report reached the SABR media endpoint and received HTTP 403
+during open. The generic I/O handler could have reselected the denied source.
+The transport now reports a typed failure. It never retries the denied POST.
+Before a ready state or first frame, the player can use a separate ordinary
+stream already offered for the same item. It preserves the resume position
+and excludes SABR on subsequent resolutions of that queue entry. Another
+entry for the same video is independent. A denial on a continuation or
+after playback begins is terminal for that source.
+
+The quality menu shows the 403 fallback. The copied report should show
+`HTTP 403`, `DIRECT_FALLBACK` and `selected=direct`. A later first frame in
+that report confirms ordinary playback only. A successful SABR session
+requires `selected=SABR`, successful media responses and actual playback.
+The opt-in setting stays unchanged and turning it off invalidates the log.

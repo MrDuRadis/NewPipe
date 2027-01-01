@@ -16,7 +16,8 @@ public final class SabrLog {
 
     public enum Event {
         BUFFERING, READY, ENDED, IDLE, SNAPSHOT, FIRST_FRAME, PLAYER_ERROR, PLAYER_HTTP,
-        OPEN, REQUEST, HTTP, BAD_TYPE, OPEN_FAILED, READ_FAILED, FIRST_BYTES, RENEW
+        OPEN, REQUEST, HTTP, BAD_TYPE, OPEN_FAILED, READ_FAILED, FIRST_BYTES, RENEW,
+        DIRECT_FALLBACK
     }
 
     private final long created = System.nanoTime();
@@ -25,6 +26,7 @@ public final class SabrLog {
     private final String extraction;
     private final boolean audioOnly;
     private int fallback;
+    private boolean started;
     private int removed;
 
     public SabrLog(@Nullable final WebSabrSession.Status status, final boolean audioOnly) {
@@ -61,7 +63,19 @@ public final class SabrLog {
         return fallback;
     }
 
-    public void player(final Event event, final long positionMs, final int code) {
+    public synchronized boolean useDirectOnStartup(final int reason, final long positionMs) {
+        if (!enabled() || started || fallback != 0) {
+            return false;
+        }
+        fallback = reason;
+        player(Event.DIRECT_FALLBACK, positionMs, 403);
+        return true;
+    }
+
+    public synchronized void player(final Event event, final long positionMs, final int code) {
+        if (event == Event.READY || event == Event.FIRST_FRAME) {
+            started = true;
+        }
         add("player " + event + " posMs=" + positionMs + " code=" + code);
     }
 
