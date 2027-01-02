@@ -13,7 +13,8 @@ use other fields or require conditions absent from this snapshot.
   five for each published range, plus TimeRange. The audit found no wrong tag
   or wire type among the fields emitted by this VOD writer. This covers seven
   of 16 root field definitions across modes and two of 50 ClientAbrState fields
-  in normal playback. Trial B adds a third on eligible audio continuations.
+  in normal playback. B adds elapsed time on eligible audio continuations.
+  C also supplies the measured playback rate when a sample is available.
 * The [reference stream](https://github.com/LuanRT/googlevideo/blob/407a418cf23d2a17fb82d32ca3b04a8bc0521bb0/src/core/SabrStream.ts#L343) and
   [reference adapter](https://github.com/LuanRT/googlevideo/blob/407a418cf23d2a17fb82d32ca3b04a8bc0521bb0/src/core/SabrStreamingAdapter.ts#L352)
   send different optional state. The stream includes elapsed time from the outset.
@@ -50,12 +51,21 @@ contains no part 59 or status 3. Lengths cannot reveal the nested values
 or prove that two cookies were identical. In b66a1 and b71a1 the video
 loader actually saw status 3. The other loader then stopped locally.
 
+In b78a1, trial B transmitted field 36 on all nine continuations. The
+first gap was at 60,074 ms of session time and 54,894 ms of playback.
+The three gaps carried different consecutive cookies. The final response
+was terminal, so only the first two changes could be checked on the next
+POST. The five-byte opening policy fits the observed 4,800 ms backoff and
+a present, zero-length cookie. The reader now distinguishes `EMPTY` from
+`ABSENT` and counts verified empty writes as `emptyCookieMatches`.
+The cookie contents remain opaque.
+
 * Compare `fieldMatches` against `calls`. A gap gives `firstFieldGapCall` and
   `firstFieldIssue` for the emitted state, client, config, selection,
   initialization IDs or ranges. A malformed record can produce INVALID.
   Zero gaps with fewer matches than calls leaves some calls unobserved.
 * Check `firstStateGapCall` independently for the cookie, sent and withheld
-  contexts and elapsed time. Check `proofMatches` and `verifiedWrites`
+  contexts, elapsed time and rate. Check `proofMatches` and `verifiedWrites`
   separately. These comparisons establish local consistency and write length.
   They cannot establish server acceptance or correctness of the source inputs.
 * Compare `declaredLastSegment` and `declaredEndMs` with `lastMediaEndMs` and
@@ -151,16 +161,16 @@ type is used elsewhere.
 | --- | ---: | --- |
 | Write | 24 | Emitted when applicable |
 | Both | 6 | Written and parsed |
-| Trial | 1 | Optional audio B clock |
+| Trial | 2 | Audio B and C clock, measured rate in C |
 | Read | 29 | Used by the VOD reader |
 | Guard | 8 | Validated or rejected |
 | Log | 21 | Diagnostic only |
 | Opaque | 12 | Parent bytes preserved without reading the contents |
-| Omit | 114 | Unsent or inside an absent request object |
+| Omit | 113 | Unsent or inside an absent request object |
 | Skip | 31 | Unsupported or unused payload fields |
 | Outside | 85 | Separate transports, features or envelopes |
 
-The 31 emitted field definitions include shared and trial fields.
+The 32 emitted field definitions include shared and trial fields.
 No request is expected to contain every optional field.
 
 ## Requests and shared types
@@ -209,8 +219,8 @@ No request is expected to contain every optional field.
 | 30 | `data_saver_mode` | optional `bool` | Omit • No data-saver input |
 | 32 | `network_metered_state` | optional `.misc.NetworkMeteredState` | Omit • No metering input |
 | 34 | `visibility` | optional `int32` | Omit • No mapped player visibility |
-| 35 | `playback_rate` | optional `float` | Omit • Speed sampled for the log only, float uses wire type 5 |
-| 36 | `elapsed_wall_time_ms` | optional `int64` | Trial • B solo audio after rn=0, monotonic ms including waits and pauses |
+| 35 | `playback_rate` | optional `float` | Trial • C solo audio after rn=0, measured positive finite speed, wire type 5 |
+| 36 | `elapsed_wall_time_ms` | optional `int64` | Trial • B and C solo audio after rn=0, monotonic ms including waits and pauses |
 | 38 | `media_capabilities` | optional `MediaCapabilities` | Omit • No verified capability inventory |
 | 39 | `time_since_last_action_ms` | optional `int64` | Omit • No action clock |
 | 40 | `enabled_track_types_bitfield` | optional `int32` | Write • Audio loader 1, video loader 2, even in paired mode |

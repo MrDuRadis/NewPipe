@@ -9,8 +9,8 @@ import java.util.ArrayDeque;
 public final class SabrBatch {
     public static final int LIMIT = 20;
     private static final ArrayDeque<Trial> HISTORY = new ArrayDeque<>();
-    static final Options AUDIO_PROBE = new Options(Speed.NORMAL, true, false, true);
-    static final Options AUDIO_CLOCK = new Options(Speed.NORMAL, true, false, true);
+    static final Options AUDIO_PROBE = new Options(AudioMode.A_BASELINE, false);
+    static final Options AUDIO_CLOCK = new Options(AudioMode.B_ELAPSED, false);
     @Nullable private static Options pendingAudio;
     private static int evicted;
     @Nullable private static SabrLog attached;
@@ -19,8 +19,12 @@ public final class SabrBatch {
 
     private SabrBatch() { }
 
+    public enum AudioMode {
+        A_BASELINE, B_ELAPSED, C_RATE
+    }
+
     public enum Speed {
-        PLAYER(0f), SLOW(0.75f), NORMAL(1f), FAST(1.25f);
+        PLAYER(0f), SLOW(0.75f), NORMAL(1f), FAST(1.25f), HALF(0.5f);
 
         public final float value;
 
@@ -34,6 +38,7 @@ public final class SabrBatch {
         public final boolean dense;
         public final boolean pause30;
         public final boolean pause90;
+        @Nullable final AudioMode audioMode;
 
         public Options(final Speed speed, final boolean dense, final boolean pause30,
                        final boolean pause90) {
@@ -41,6 +46,15 @@ public final class SabrBatch {
             this.dense = dense;
             this.pause30 = pause30;
             this.pause90 = pause90;
+            audioMode = null;
+        }
+
+        private Options(final AudioMode mode, final boolean halfSpeed) {
+            speed = halfSpeed && mode != AudioMode.A_BASELINE ? Speed.HALF : Speed.NORMAL;
+            dense = true;
+            pause30 = false;
+            pause90 = true;
+            audioMode = mode;
         }
 
         @Override
@@ -91,8 +105,12 @@ public final class SabrBatch {
         pendingAudio = arm ? trial : null;
     }
 
+    public static synchronized void armAudio(final AudioMode mode, final boolean halfSpeed) {
+        pendingAudio = new Options(mode, halfSpeed);
+    }
+
     static boolean isAudioProbe(@Nullable final Options trial) {
-        return trial == AUDIO_PROBE || trial == AUDIO_CLOCK;
+        return trial != null && trial.audioMode != null;
     }
 
     static synchronized void activate(@Nullable final SabrLog log) {

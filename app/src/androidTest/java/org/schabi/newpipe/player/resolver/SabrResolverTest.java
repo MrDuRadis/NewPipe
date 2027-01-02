@@ -263,6 +263,8 @@ public final class SabrResolverTest {
                 assertNotNull(view.findViewById(R.id.sabr_collect));
                 assertNotNull(view.findViewById(R.id.sabr_audio_probe));
                 assertNotNull(view.findViewById(R.id.sabr_audio_elapsed));
+                assertNotNull(view.findViewById(R.id.sabr_audio_rate));
+                assertNotNull(view.findViewById(R.id.sabr_audio_half));
             });
             SabrBatch.configure(new SabrBatch.Options(SabrBatch.Speed.NORMAL, true, true, false));
             final var data = new PlayerDataSource(context, null);

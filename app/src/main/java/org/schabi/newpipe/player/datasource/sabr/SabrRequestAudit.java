@@ -15,20 +15,28 @@ import java.util.Map;
  * @param contexts comparison of both sent and withheld session contexts
  * @param clock comparison with the optional elapsed time for this request
  * @param elapsedMs decoded session duration in milliseconds, or -1 when unavailable
+ * @param rate comparison with the player speed sampled for this request
+ * @param playbackRate decoded playback rate, or -1 when absent
  */
-record SabrRequestAudit(Path cookie, Path contexts, Path clock, long elapsedMs) {
+record SabrRequestAudit(Path cookie, Path contexts, Path clock, long elapsedMs,
+                        Path rate, float playbackRate) {
     enum Path {
-        UNOBSERVED, ABSENT, MATCH, MISMATCH, INVALID
+        UNOBSERVED, ABSENT, MATCH, EMPTY_MATCH, MISMATCH, INVALID
     }
 
     static final SabrRequestAudit NONE = unknown(Path.UNOBSERVED);
 
     private static SabrRequestAudit unknown(final Path path) {
-        return new SabrRequestAudit(path, path, path, -1);
+        return new SabrRequestAudit(path, path, path, -1, path, -1);
     }
 
     static SabrRequestAudit inspect(final SabrSession session, final byte[] body,
                                     final long expectedMs) {
+        return inspect(session, body, new SabrWire.Timing(expectedMs, -1));
+    }
+
+    static SabrRequestAudit inspect(final SabrSession session, final byte[] body,
+                                    final SabrWire.Timing expected) {
         try {
             final byte[] state = SabrProofAudit.single(body, 1);
             final byte[] context = SabrProofAudit.single(body, 19);
@@ -37,10 +45,14 @@ record SabrRequestAudit(Path cookie, Path contexts, Path clock, long elapsedMs) 
             }
             final byte[] encoded = SabrProofAudit.single(context, 3);
             final Path cookie = compare(Arrays.equals(session.cookie(), encoded), encoded == null);
+            final boolean empty = cookie == Path.MATCH && encoded != null && encoded.length == 0;
             final Path contexts = checkContexts(context, session.contexts());
             final long elapsed = number(state, 36);
-            final Path clock = compare(elapsed == expectedMs, elapsed < 0);
-            return new SabrRequestAudit(cookie, contexts, clock, elapsed);
+            final Path clock = compare(elapsed == expected.elapsedMs(), elapsed < 0);
+            final float speed = readSpeed(state);
+            final Path rate = compare(speed == expected.playbackRate(), speed < 0);
+            return new SabrRequestAudit(empty ? Path.EMPTY_MATCH : cookie,
+                    contexts, clock, elapsed, rate, speed);
         } catch (final IOException | RuntimeException ignored) {
             // Diagnostics must never alter playback or disclose a parse error.
             return unknown(Path.INVALID);
@@ -52,6 +64,26 @@ record SabrRequestAudit(Path cookie, Path contexts, Path clock, long elapsedMs) 
             return Path.MISMATCH;
         }
         return absent ? Path.ABSENT : Path.MATCH;
+    }
+
+    private static float readSpeed(final byte[] message) throws IOException {
+        final var input = CodedInputStream.newInstance(message);
+        float speed = -1;
+        while (!input.isAtEnd()) {
+            final int tag = input.readTag();
+            if ((tag >>> 3) == 35) {
+                if (tag != 285 || speed >= 0) {
+                    throw new IOException("Ambiguous SABR playback rate");
+                }
+                speed = input.readFloat();
+                if (!(speed > 0 && speed < Float.POSITIVE_INFINITY)) {
+                    throw new IOException("Invalid SABR playback rate");
+                }
+            } else {
+                SabrWire.skip(input, tag);
+            }
+        }
+        return speed;
     }
 
     static long number(final byte[] message, final int field) throws IOException {
@@ -110,7 +142,8 @@ record SabrRequestAudit(Path cookie, Path contexts, Path clock, long elapsedMs) 
     }
 
     boolean consistent() {
-        return valid(cookie) && valid(contexts) && valid(clock);
+        return (valid(cookie) || cookie == Path.EMPTY_MATCH)
+                && valid(contexts) && valid(clock) && valid(rate);
     }
 
     private static boolean valid(final Path path) {
@@ -119,6 +152,7 @@ record SabrRequestAudit(Path cookie, Path contexts, Path clock, long elapsedMs) 
 
     String details() {
         return " cookiePath=" + cookie + " contextPath=" + contexts
-                + " clockPath=" + clock + " abrElapsedMs=" + elapsedMs;
+                + " clockPath=" + clock + " abrElapsedMs=" + elapsedMs
+                + " ratePath=" + rate + " abrRate=" + playbackRate;
     }
 }

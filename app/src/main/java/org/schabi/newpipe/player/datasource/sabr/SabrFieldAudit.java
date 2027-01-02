@@ -12,7 +12,7 @@ import java.util.Arrays;
 
 /**
  * Compare the emitted VOD fields with the loader snapshot before POST. Only this enum
- * leaves the comparison. The proof, session cookie, contexts and clock have separate checks.
+ * leaves the comparison. The proof, session cookie, contexts and timing have separate checks.
  */
 enum SabrFieldAudit {
     UNOBSERVED, MATCH, STATE, CLIENT, CONFIG, SELECTION, INITIALIZATION, RANGE, INVALID;

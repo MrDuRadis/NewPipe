@@ -14,12 +14,25 @@
             android:layout_height="wrap_content"
             android:paddingTop="12dp"
             android:textAppearance="?android:attr/textAppearanceMedium" />
+        <CheckBox
+            android:id="@+id/sabr_audio_half"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/sabr_audio_half" />
         <Button
             android:id="@+id/sabr_audio_elapsed"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:minHeight="48dp"
             android:text="@string/sabr_audio_elapsed"
+            android:textAllCaps="false" />
+        <Button
+            android:id="@+id/sabr_audio_rate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/sabr_audio_rate"
             android:textAllCaps="false" />
         <Button
             android:id="@+id/sabr_audio_probe"

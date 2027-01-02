@@ -474,18 +474,18 @@ public final class SabrDataSource extends BaseDataSource {
         }
         final var peer = publication == null ? null : publication.peer(playerTimeMs);
         final SabrCallTrace trace = new SabrCallTrace();
-        // Keep rn=0 identical in both arms. Activation may follow the opening POST.
+        // Keep rn=0 identical in all trials. Activation may follow the opening POST.
         if (requestNumber == 0) {
             sessionStartedNanos = System.nanoTime();
         }
-        final long wallMs = requestNumber > 0 && soloAudio && log != null && log.audioClockActive()
-                ? elapsedMs(sessionStartedNanos) : -1;
+        final SabrWire.Timing timing = requestNumber > 0 && soloAudio && log != null
+                ? log.audioTiming(elapsedMs(sessionStartedNanos)) : SabrWire.Timing.OMIT;
         final byte[] body = SabrWire.request(track, active.config, active.token,
-                session, playerTimeMs, peer, wallMs);
+                session, playerTimeMs, peer, timing);
         if (log != null && log.enabled()) {
             trace.inspect(SabrProofAudit.inspect(active.proofDiagnostics, active.token, body),
                     body.length);
-            trace.inspectSession(SabrRequestAudit.inspect(session, body, wallMs),
+            trace.inspectSession(SabrRequestAudit.inspect(session, body, timing),
                     SabrFieldAudit.inspect(body, track, active.config, session,
                             playerTimeMs, peer));
         }

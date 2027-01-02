@@ -53,11 +53,13 @@
     <string name="sabr_lab">SABR lab</string>
     <string name="sabr_lab_summary">Group up to 20 playback trials. Choose speed, pauses and sampling. Copy a comparison here.</string>
     <string name="sabr_count">%1$d of %2$d trials • %3$d older trials omitted</string>
+    <string name="sabr_audio_rate">Audio C · elapsed time and measured speed</string>
+    <string name="sabr_audio_half">Play B or C at 0.5× for this trial</string>
     <string name="sabr_audio_elapsed">Audio B · elapsed session time (90 s)</string>
     <string name="sabr_audio_probe">Audio A · b74 baseline (90 s)</string>
     <string name="sabr_audio_cancel">Cancel the pending audio test</string>
     <string name="sabr_audio_armed">Ready. Choose Background on a video and start at zero.</string>
-    <string name="sabr_audio_help">B adds elapsed time since the first request. A repeats the b74 test. Choose one trial, then long-press a search result and start background playback from zero. Both allow one late request and stop on refusal. Copy the comparison here after the pause or error.</string>
+    <string name="sabr_audio_help">B sends elapsed session time. C also sends the measured speed. A repeats b74 at 1×. Choose a trial, long-press a result and start background playback at zero. Copy the comparison here after the pause or error. Stop on refusal.</string>
     <string name="sabr_collect">Record the active and following sources</string>
     <string name="sabr_speed">Temporary speed during tests</string>
     <string name="sabr_pause30">Pause once at 30 s</string>
@@ -81,5 +83,6 @@
         <item>0.75×</item>
         <item>1×</item>
         <item>1.25×</item>
+        <item>0.5×</item>
     </string-array>
 </resources>

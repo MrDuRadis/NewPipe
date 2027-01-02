@@ -18,7 +18,7 @@ import java.util.function.LongPredicate;
  */
 final class SabrSession {
     enum CookieChange {
-        NO_POLICY, ABSENT, FIRST, CHANGED, SAME, CLEARED, MULTIPLE
+        NO_POLICY, ABSENT, EMPTY, FIRST, CHANGED, SAME, CLEARED, MULTIPLE
     }
 
     enum PolicyDecision {
@@ -200,7 +200,10 @@ final class SabrSession {
     }
 
     private CookieChange compareCookie(final byte[] next) {
-        if (next == null || next.length == 0) {
+        if (next != null && next.length == 0) {
+            return CookieChange.EMPTY;
+        }
+        if (next == null) {
             return cookie == null || cookie.length == 0
                     ? CookieChange.ABSENT : CookieChange.CLEARED;
         }

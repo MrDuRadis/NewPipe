@@ -19,12 +19,14 @@ import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.nu
 import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.source;
 import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.spec;
 import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.timedSegment;
+import static org.schabi.newpipe.player.datasource.sabr.UmpTrackReaderTest.AUDIO;
 import static org.schabi.newpipe.player.datasource.sabr.UmpTrackReaderTest.bytes;
 
 import com.google.protobuf.CodedInputStream;
 
 import org.junit.Test;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Arrays;
@@ -231,6 +233,118 @@ public final class SabrLateAudioTest {
             assertTrue(result.contains("policyAtMs=54917 requestMs=67900 aheadMs=1992"));
             assertTrue(result.contains("lastMediaEndMs=69892 lastMediaCall=7"));
         }
+    }
+
+    // Match b78 positions, declared duration and cookie transitions. All payloads are synthetic.
+    private static Script b78Trace() throws IOException {
+        final byte[] init = initial(8);
+        final byte[] metadata = bytes(42, 15, 10, 1, 'v', 18, 2, 8, 42,
+                24, 196, 150, 133, 21, 32, 196, 34);
+        return new Script(bytes(57, 11, 8, 5, 16, 4, 26, 1, 77, 32, 1, 40, 2,
+                        35, 4, 32, 1, 58, 0),
+                join(policy(50), metadata, Arrays.copyOfRange(init, 11, init.length),
+                        timedSegment(1, 0, 9985), timedSegment(2, 9985, 9984)),
+                join(policy(50), timedSegment(3, 19969, 9985)),
+                join(policy(50), timedSegment(4, 29954, 9984)),
+                join(policy(50), timedSegment(5, 39938, 9985)),
+                join(policy(50), timedSegment(6, 49923, 9984)),
+                join(policy(50), timedSegment(7, 59907, 9985)),
+                policy(51), policy(52), policy(53));
+    }
+
+    private static void verifyState(final Script script, final long[] positions,
+                                    final boolean withRate) throws IOException {
+        assertEquals(positions.length, script.requests.size());
+        assertArrayEquals(SabrWire.initialRequest(AUDIO, bytes(5), bytes(6)), script.body(0));
+        for (int i = 1; i < positions.length; i++) {
+            final var state = CodedInputStream.newInstance(messageField(script.body(i), 1));
+            assertEquals(224, state.readTag());
+            assertEquals(positions[i], state.readInt64());
+            if (withRate) {
+                assertEquals(285, state.readTag());
+                assertEquals(0.5f, state.readFloat(), 0f);
+            }
+            assertEquals(288, state.readTag());
+            assertTrue(state.readInt64() >= 0);
+            assertEquals(320, state.readTag());
+            assertEquals(1, state.readInt32());
+            assertTrue(state.isAtEnd());
+        }
+    }
+
+    @Test
+    public void b78EmptyCookieAndThreeChangesRemainVisibleInBothTimingTrials() throws IOException {
+        final long[] positions = {0, 0, 4999, 14954, 24938, 34923, 44935, 54894, 64892, 67918};
+        for (final var mode : new SabrBatch.AudioMode[]{
+                SabrBatch.AudioMode.B_ELAPSED, SabrBatch.AudioMode.C_RATE}) {
+            final Script script = b78Trace();
+            final var log = new SabrLog(null, true);
+            final var loader = open(script, log, positions);
+            try {
+                SabrBatch.armAudio(mode, true);
+                SabrLog.activate(log);
+                log.progress(0, 0, false, true, 0.5f, -1, -1);
+                log.player(SabrLog.Event.PLAYING, 0, 3);
+                assertThrows(SabrDataSource.ProtectionFailure.class, () -> drain(loader));
+                final boolean withRate = mode == SabrBatch.AudioMode.C_RATE;
+                verifyState(script, positions, withRate);
+                final String result = log.summary();
+                assertTrue(result.contains("result=PENDING_NO_MEDIA"));
+                assertTrue(result.contains("cookieMatches=8 contextMatches=9 firstStateGapCall=0"));
+                assertTrue(result.contains("emptyCookieMatches=1"));
+                assertTrue(result.contains(withRate
+                        ? "rateMatches=9 firstRateCall=2 lastAbrRate=0.5"
+                        : "rateMatches=0 firstRateCall=0 lastAbrRate=-1.0"));
+                assertTrue(result.contains("declaredLastSegment=4420 declaredEndMs=44124996"));
+                assertTrue(result.contains("firstPendingGap=(call=8 elapsedMs="));
+                assertTrue(result.contains("posMs=54894 fromSegment=7 advanced=false endMs=69892"
+                        + " ump=POLICY_WAIT protection=PENDING cookie=CHANGED"));
+                assertTrue(result.contains("pendingGaps=3 sameCookieAtGap=0 changedCookieAtGap=3"));
+                assertTrue(result.contains("latePositionMs=67918"));
+                assertTrue(result.contains("lastPolicyDecision=LIMIT"));
+            } finally {
+                loader.close();
+                SabrLog.reset();
+            }
+        }
+    }
+
+    @Test
+    public void firstRequestAfterOneMinuteCanDeliverMediaBeforeThePendingGap() throws IOException {
+        final var log = new SabrLog(null, true);
+        final var session = new SabrSession(AUDIO);
+        final long[] elapsed = {-1, 95000, 115000};
+        final long[] positions = {0, 44935, 54894};
+        final byte[][] replies = {
+            join(policy(1), initial(8), timedSegment(1, 0, 59907)),
+            join(policy(1), timedSegment(2, 59907, 9985)), policy(2)
+        };
+        for (int i = 0; i < replies.length; i++) {
+            final int call = log.request(true, i, 42, session.endMs(), session.lastSegment(),
+                    positions[i], 15000, null, null);
+            final byte[] body = SabrWire.request(AUDIO, bytes(5), bytes(6), session,
+                    positions[i], null, elapsed[i]);
+            final var trace = new SabrCallTrace();
+            trace.inspectSession(SabrRequestAudit.inspect(session, body, elapsed[i]),
+                    SabrFieldAudit.MATCH);
+            log.response(true, i, 200, 30, SabrLog.BodyType.UMP, -1, false, trace, call);
+            session.beginResponse(positions[i]);
+            final var reader = new UmpTrackReader(new ByteArrayInputStream(replies[i]),
+                    AUDIO, session, status -> log.protection(true, call, status));
+            final byte[] buffer = new byte[8];
+            while (reader.read(buffer, 0, buffer.length) != -1) {
+                // Commit only at a clean response boundary, as in the actual loader.
+            }
+            if (session.receivedSegment()) {
+                log.mediaEnd(true, call, session);
+            }
+            log.umpResponse(true, i, reader, null, call, 0, 30);
+        }
+        final String result = log.summary();
+        assertTrue(result.contains("firstAfter60=(call=2 elapsedMs=95000 posMs=44935"
+                + " fromSegment=1 advanced=true endMs=69892 ump=COMPLETE_PENDING"));
+        assertTrue(result.contains("firstPendingGap=(call=3 elapsedMs=115000 posMs=54894"
+                + " fromSegment=2 advanced=false endMs=69892 ump=POLICY_WAIT"));
     }
 
     @Test

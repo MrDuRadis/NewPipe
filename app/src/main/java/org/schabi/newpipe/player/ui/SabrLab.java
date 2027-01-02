@@ -71,10 +71,19 @@ public final class SabrLab {
         final boolean armed = SabrBatch.audioArmed();
         audio.setText(armed ? R.string.sabr_audio_cancel : R.string.sabr_audio_probe);
         final View elapsed = view.findViewById(R.id.sabr_audio_elapsed);
+        final View rate = view.findViewById(R.id.sabr_audio_rate);
+        final CheckBox half = view.findViewById(R.id.sabr_audio_half);
         elapsed.setVisibility(armed ? View.GONE : View.VISIBLE);
+        rate.setVisibility(armed ? View.GONE : View.VISIBLE);
+        half.setVisibility(armed ? View.GONE : View.VISIBLE);
         final View.OnClickListener arm = v -> {
             if (SabrPlayback.isEnabled(activity)) {
-                SabrBatch.armAudio(!armed, v == elapsed);
+                if (v == audio) {
+                    SabrBatch.armAudio(!armed);
+                } else {
+                    SabrBatch.armAudio(v == rate ? SabrBatch.AudioMode.C_RATE
+                            : SabrBatch.AudioMode.B_ELAPSED, half.isChecked());
+                }
                 if (!armed) {
                     Toast.makeText(activity, R.string.sabr_audio_armed, Toast.LENGTH_LONG).show();
                 }
@@ -83,6 +92,7 @@ public final class SabrLab {
         };
         audio.setOnClickListener(arm);
         elapsed.setOnClickListener(arm);
+        rate.setOnClickListener(arm);
         final View marker = view.findViewById(R.id.sabr_mark);
         if (player == null || plan == null) {
             marker.setVisibility(View.GONE);

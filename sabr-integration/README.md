@@ -72,19 +72,46 @@ In paired playback the first video requirement stops new requests on the
 other loader. An audio ATTESTATION_BLOCKED event cannot tell us what the
 service would have returned during ordinary audio-only playback.
 
-1. With WEB SABR enabled, open SABR lab and choose **Audio B · elapsed
-   session time (90 s)**. **Audio A · b74 baseline (90 s)** is the control.
-   No recording toggle or Apply step is needed. The button
-   only arms the next activated audio item. Tap the button again to cancel
-   before starting. Normal recording preferences remain separate.
+1. With WEB SABR enabled, open SABR lab, check **Play B or C at 0.5×**
+   and choose **Audio B · elapsed session time (90 s)**. This compares
+   half speed against the existing b78a1 result. No recording toggle or
+   Apply step is needed. Only the next activated audio item is armed.
+   Reopen the lab to cancel. A remains the b74 baseline at 1×.
 2. From the list, use **Background** on one authorized VOD longer than two
    minutes, starting at zero. Minimizing a running video can retain a video
-   source. Do not seek. The app samples at 1× and pauses once near 90 s.
+   source. Do not seek. The pause at 90 s of playback takes roughly three
+   minutes at half speed. The speed override is temporary.
    If a requirement or error arrives, stop there. Never replay a refused POST.
 3. Choose **Copy comparison** in SABR lab. The full batch is optional. Check
    mode=audio, selected=SABR, videoCalls=0, startMs near zero and moved=false.
    The probe runs in memory and pauses through the existing progress loop.
    A late or absent sample can miss the three-second pause window.
+
+### Separating elapsed time, media position and playback rate
+
+On b78a1 at 1×, calls 2 through 10 carried the elapsed time. The first
+call past 60 s (call 8 at 60,074 ms) requested position 54,894 ms after
+segment 7. Calls 8 to 10 changed the cookie each time and returned pending
+without media. The loader stopped at its local limit. The declared 4,420
+segments and 44,124,996 ms rule out the advertised end of the item.
+The delivered bytes and final player position matched b73a1 and b74a1.
+
+* Compare `firstAfter60` with `firstPendingGap` in the compact report.
+  Both describe the POST and its response. `advanced=true` means that the
+  selected range was committed on that call. Look for measuredSpeed=0.5,
+  no speed change, no seek and no pause before the gap.
+* If media still arrives after a minute and the gap stays near segment 7,
+  the elapsed threshold alone cannot explain this stop. An earlier segment
+  stalling on the first request after a minute supports a time dependency.
+  Neither outcome identifies a particular attestation failure.
+* Optional independent comparison against b78a1 at 1×, only without a refusal.
+  Leave the half-speed box clear and choose **Audio C** for the same item
+  from zero. C adds ClientAbrState field 35 to B only with a real player
+  sample. Compare `rateMatches`, `firstRateCall` and `lastAbrRate`. If a
+  continuation was sent before a sample, field 35 is absent on that call.
+  Copy the comparison once for the whole batch. No raw session data is needed.
+
+### Earlier controls
 
 On b73a1, the last selected audio ended at 69.892 s. The player received
 two consecutive policies without media at 54.896 and 64.918 s. Both
@@ -106,7 +133,7 @@ Field 28 still reports the measured media position. The initial request
 stays identical to A because source activation can follow its dispatch.
 A seek, reset or detachment disables this option. Normal playback and
 paired playback keep the same request format. The existing proof, route,
-transport, retry limits and response handling are unchanged in both arms.
+transport, retry limits and response handling are unchanged across trials.
 
 For the b74a1 sequence, expect trial=B_ELAPSED, timedCalls=9,
 firstTimedCall=2 and lastAbrElapsedMs near 73343. A uses A_BASELINE
@@ -116,10 +143,12 @@ readahead alone do not demonstrate acceptance. Use the same item from zero
 and check proofOrigin and the initial proof age when comparing trials.
 
 The request audit compares the serialized playback cookie and sent or
-withheld contexts against this loader's session state. cookieMatches and
-contextMatches count matching nonempty state only. The first request
+withheld contexts against this loader's session state. cookieMatches counts
+matching nonempty cookies. emptyCookieMatches counts an explicitly present
+zero-length cookie carried forward. The b78a1 equivalent is eight nonempty
+matches and one empty match, with nine contextMatches. The first request
 normally has neither. firstStateGapCall flags the first mismatch or failed
-inspection, including the elapsed field. Zero means no discrepancy observed.
+inspection, including elapsed time and playback rate. Zero means no discrepancy observed.
 sameCookieAtGap and changedCookieAtGap compare consecutive opaque cookies
 at the policy gaps. Neither the cookie, the context bytes nor their hashes
 are logged. Local equality and completed writes cannot establish server

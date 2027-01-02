@@ -16,6 +16,48 @@ import java.io.IOException;
 import okhttp3.Call;
 
 public final class SabrProofAuditTest {
+    @Test
+    public void b78DistinguishesTheEmptyFirstCookieFromAnAbsentCookie() throws IOException {
+        final var session = new SabrSession(AUDIO);
+        session.beginResponse(0);
+        session.policy(bytes(32, 192, 37, 58, 0));
+        assertEquals(4800, session.delayMs());
+        assertEquals(SabrSession.CookieChange.EMPTY, session.cookieChange());
+        final byte[] body = SabrWire.request(AUDIO, bytes(5), bytes(6), session, 0);
+        assertEquals(0, SabrProofAudit.single(SabrProofAudit.single(body, 19), 3).length);
+        final var audit = SabrRequestAudit.inspect(session, body, -1);
+        assertTrue(audit.consistent());
+        assertEquals(SabrRequestAudit.Path.EMPTY_MATCH, audit.cookie());
+        final byte[] absent = SabrWire.initialRequest(AUDIO, bytes(5), bytes(6));
+        assertFalse(SabrRequestAudit.inspect(session, absent, -1).consistent());
+        session.beginResponse(0);
+        session.policy(bytes(32, 1));
+        assertEquals(SabrSession.CookieChange.ABSENT, session.cookieChange());
+        assertEquals(SabrRequestAudit.Path.ABSENT,
+                SabrRequestAudit.inspect(session, absent, -1).cookie());
+        assertFalse(SabrRequestAudit.inspect(session, body, -1).consistent());
+    }
+
+    @Test
+    public void rateNeedsASinglePositiveFiniteFloatAndAMatchingSample() {
+        final var session = new SabrSession(AUDIO);
+        final var expected = new SabrWire.Timing(-1, 0.5f);
+        final byte[] half = bytes(10, 6, 157, 2, 0, 0, 0, 63, 154, 1, 0);
+        assertTrue(SabrRequestAudit.inspect(session, half, expected).consistent());
+        assertFalse(SabrRequestAudit.inspect(session, half, -1).consistent());
+        assertFalse(SabrRequestAudit.inspect(session, half,
+                new SabrWire.Timing(-1, 1f)).consistent());
+        for (final byte[] invalid : new byte[][]{
+                bytes(10, 3, 152, 2, 1, 154, 1, 0),
+                bytes(10, 6, 157, 2, 0, 0, 0, 0, 154, 1, 0),
+                bytes(10, 6, 157, 2, 0, 0, 128, 127, 154, 1, 0),
+                bytes(10, 6, 157, 2, 0, 0, 192, 127, 154, 1, 0),
+                bytes(10, 12, 157, 2, 0, 0, 0, 63, 157, 2, 0, 0, 0, 63, 154, 1, 0)}) {
+            assertEquals(SabrRequestAudit.Path.INVALID,
+                    SabrRequestAudit.inspect(session, invalid, expected).rate());
+        }
+    }
+
     private static PoTokenDiagnostics sample() {
         return new PoTokenDiagnostics(PoTokenDiagnostics.Origin.FRESH, 1, null);
     }

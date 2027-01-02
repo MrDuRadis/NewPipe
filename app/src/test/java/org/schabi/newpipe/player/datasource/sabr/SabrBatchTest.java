@@ -178,6 +178,45 @@ public final class SabrBatchTest {
     }
 
     @Test
+    public void rateTrialUsesObservedSpeedAndStaysWithOneActivatedAudioSource() {
+        SabrBatch.armAudio(SabrBatch.AudioMode.C_RATE, true);
+        final var paired = new SabrLog(null, false);
+        SabrLog.activate(paired);
+        assertEquals(SabrWire.Timing.OMIT, paired.audioTiming(45));
+        final var log = new SabrLog(null, true);
+        SabrLog.activate(log);
+        assertEquals(SabrBatch.Speed.HALF, log.plan().speed);
+        assertEquals(new SabrWire.Timing(4000, -1), log.audioTiming(4000));
+        log.progress(0, 0, false, true, 0.75f, -1, -1);
+        assertEquals(new SabrWire.Timing(5000, 0.75f), log.audioTiming(5000));
+        log.speed(0.5f, 0);
+        assertEquals(new SabrWire.Timing(6000, 0.5f), log.audioTiming(6000));
+        log.seek(10000, 20000);
+        assertEquals(SabrWire.Timing.OMIT, log.audioTiming(7000));
+        final var next = new SabrLog(null, true);
+        SabrLog.activate(next);
+        assertNull(next.plan());
+        assertEquals(SabrWire.Timing.OMIT, next.audioTiming(8000));
+        assertTrue(log.summary().contains("trial=C_RATE trialSpeed=0.5 measuredSpeed=0.5"));
+    }
+
+    @Test
+    public void halfSpeedInBDoesNotSendRateOrChangeTheBaseline() {
+        SabrBatch.armAudio(SabrBatch.AudioMode.B_ELAPSED, true);
+        final var timed = new SabrLog(null, true);
+        SabrLog.activate(timed);
+        assertEquals(SabrBatch.Speed.HALF, timed.plan().speed);
+        timed.speed(0.5f, 0);
+        assertEquals(new SabrWire.Timing(5000, -1), timed.audioTiming(5000));
+        SabrBatch.armAudio(SabrBatch.AudioMode.A_BASELINE, true);
+        final var control = new SabrLog(null, true);
+        SabrLog.activate(control);
+        assertEquals(SabrBatch.Speed.NORMAL, control.plan().speed);
+        assertEquals(SabrWire.Timing.OMIT, control.audioTiming(5000));
+        assertEquals(SabrWire.Timing.OMIT, timed.audioTiming(6000));
+    }
+
+    @Test
     public void audioProbeDoesNotPauseDirectOrDeclareASeekSuccessful() {
         SabrBatch.armAudio(true);
         final var direct = new SabrLog(null, true);

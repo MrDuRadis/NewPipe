@@ -291,9 +291,21 @@ final class SabrWire {
         return request(track, config, token, session, playerTimeMs, peer, -1);
     }
 
+    record Timing(long elapsedMs, float playbackRate) {
+        static final Timing OMIT = new Timing(-1, -1);
+    }
+
     static byte[] request(final SabrTrack track, final byte[] config, final byte[] token,
                           final SabrSession session, final long playerTimeMs,
                           final SabrTrackBuffers.Snapshot peer, final long elapsedWallMs)
+            throws IOException {
+        return request(track, config, token, session, playerTimeMs, peer,
+                new Timing(elapsedWallMs, -1));
+    }
+
+    static byte[] request(final SabrTrack track, final byte[] config, final byte[] token,
+                          final SabrSession session, final long playerTimeMs,
+                          final SabrTrackBuffers.Snapshot peer, final Timing timing)
             throws IOException {
         if (config.length == 0 || token.length == 0) {
             throw new IOException("Missing SABR configuration or token");
@@ -307,8 +319,12 @@ final class SabrWire {
         return encode(out -> {
             out.writeByteArray(1, encode(state -> {
                 state.writeInt64(28, playerTimeMs);
-                if (elapsedWallMs >= 0) {
-                    state.writeInt64(36, elapsedWallMs);
+                if (timing.playbackRate() > 0
+                        && timing.playbackRate() < Float.POSITIVE_INFINITY) {
+                    state.writeFloat(35, timing.playbackRate());
+                }
+                if (timing.elapsedMs() >= 0) {
+                    state.writeInt64(36, timing.elapsedMs());
                 }
                 state.writeInt32(40, track.audio ? 1 : 2);
             }));

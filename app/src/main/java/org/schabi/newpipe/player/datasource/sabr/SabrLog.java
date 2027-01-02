@@ -83,6 +83,7 @@ public final class SabrLog {
         private UmpTrackReader.Outcome lastOutcome;
         private SabrSession.PolicyDecision lastDecision = SabrSession.PolicyDecision.NONE;
         private int currentCall;
+        private int requestSegment;
         private Protection protection = Protection.UNSEEN;
         private int pendingCall;
         private int confirmedCall;
@@ -185,6 +186,13 @@ public final class SabrLog {
         private int timedCalls;
         private int firstTimedCall;
         private long lastElapsedMs = -1;
+        private int clockCall;
+        private int emptyCookieMatches;
+        private int rateMatches;
+        private int firstRateCall;
+        private float lastAbrRate = -1;
+        private String firstAfter60;
+        private String firstPendingGap;
         private int firstTargetMs;
         private int lastTargetMs;
         private int gaps;
@@ -204,6 +212,8 @@ public final class SabrLog {
             }
             if (audit.cookie() == SabrRequestAudit.Path.MATCH) {
                 cookieMatches++;
+            } else if (audit.cookie() == SabrRequestAudit.Path.EMPTY_MATCH) {
+                emptyCookieMatches++;
             }
             if (audit.contexts() == SabrRequestAudit.Path.MATCH) {
                 contextMatches++;
@@ -214,6 +224,14 @@ public final class SabrLog {
                 }
                 timedCalls++;
                 lastElapsedMs = audit.elapsedMs();
+                clockCall = call;
+            }
+            if (audit.rate() == SabrRequestAudit.Path.MATCH) {
+                if (rateMatches == 0) {
+                    firstRateCall = call;
+                }
+                rateMatches++;
+                lastAbrRate = audit.playbackRate();
             }
             if (firstGap == 0 && !audit.consistent()) {
                 firstGap = call;
@@ -221,13 +239,28 @@ public final class SabrLog {
         }
 
         void newOpen() {
+            clockCall = 0;
+            firstAfter60 = null;
+            firstPendingGap = null;
             declaredLastSegment = -1;
             declaredEndMs = -1;
             startThresholds = null;
             cancellationThresholds = null;
         }
 
-        void response(final UmpTrackReader reader) {
+        private String checkpoint(final UmpTrackReader reader, final TrackStats track) {
+            return "(call=" + track.currentCall
+                    + " elapsedMs=" + (clockCall == track.currentCall ? lastElapsedMs : -1)
+                    + " posMs=" + track.lastRequestMs + " fromSegment=" + track.requestSegment
+                    + " advanced=" + (track.currentCall == track.lastMediaCall)
+                    + " endMs=" + track.lastMediaEndMs + " ump=" + reader.outcome()
+                    + " protection=" + track.protection + " cookie=" + reader.cookieChange() + ")";
+        }
+
+        void response(final UmpTrackReader reader, final TrackStats track) {
+            if (firstAfter60 == null && clockCall == track.currentCall && lastElapsedMs >= 60000) {
+                firstAfter60 = checkpoint(reader, track);
+            }
             declaredLastSegment = reader.finalSegment();
             declaredEndMs = reader.declaredEndMs();
             if (reader.startThresholds() != null) {
@@ -245,6 +278,9 @@ public final class SabrLog {
             final UmpTrackReader.Outcome outcome = reader.outcome();
             if (outcome == UmpTrackReader.Outcome.POLICY_WAIT
                     || outcome == UmpTrackReader.Outcome.PROTECTION_PENDING_NO_COMPLETE_MEDIA) {
+                if (firstPendingGap == null && track.protection == Protection.PENDING) {
+                    firstPendingGap = checkpoint(reader, track);
+                }
                 gaps++;
                 if (reader.cookieChange() == SabrSession.CookieChange.SAME) {
                     sameAtGap++;
@@ -261,6 +297,10 @@ public final class SabrLog {
                     .append(" cookieMatches=").append(cookieMatches)
                     .append(" contextMatches=").append(contextMatches)
                     .append(" firstStateGapCall=").append(firstGap)
+                    .append(" emptyCookieMatches=").append(emptyCookieMatches)
+                    .append(" rateMatches=").append(rateMatches)
+                    .append(" firstRateCall=").append(firstRateCall)
+                    .append(" lastAbrRate=").append(lastAbrRate)
                     .append(" firstTargetMs=").append(firstTargetMs)
                     .append(" lastTargetMs=").append(lastTargetMs)
                     .append(" pendingGaps=").append(gaps)
@@ -272,6 +312,12 @@ public final class SabrLog {
                             ? "NONE" : firstFieldIssue)
                     .append(" declaredLastSegment=").append(declaredLastSegment)
                     .append(" declaredEndMs=").append(declaredEndMs);
+            if (firstAfter60 != null) {
+                out.append(" firstAfter60=").append(firstAfter60);
+            }
+            if (firstPendingGap != null) {
+                out.append(" firstPendingGap=").append(firstPendingGap);
+            }
             if (startThresholds != null) {
                 out.append(" lastStart=").append(startThresholds);
             }
@@ -324,8 +370,8 @@ public final class SabrLog {
     private long firstPlayingPosition = -1;
     private boolean movedDuringTrial;
     private boolean audioAdvancedAtTarget;
-    private boolean audioProbe;
-    private boolean clockProbe;
+    @Nullable private SabrBatch.AudioMode audioMode;
+    private float trialSpeed = -1;
     private long lateTargetMs = -1;
     private int lateCall;
     private long latePositionMs = -1;
@@ -460,8 +506,10 @@ public final class SabrLog {
     synchronized void configure(@Nullable final SabrBatch.Options value) {
         plan = value;
         // The abbreviated verdict also belongs to the single log after player teardown.
-        audioProbe |= SabrBatch.isAudioProbe(value);
-        clockProbe |= value == SabrBatch.AUDIO_CLOCK;
+        if (value != null && value.audioMode != null) {
+            audioMode = value.audioMode;
+            trialSpeed = value.speed.value;
+        }
         if (value != null) {
             expanded = true;
             changes++;
@@ -482,7 +530,17 @@ public final class SabrLog {
 
     synchronized boolean audioClockActive() {
         // The first continuation may arrive before PLAYING.
-        return plan == SabrBatch.AUDIO_CLOCK && audioTrialActive();
+        return audioTrialActive() && audioMode != SabrBatch.AudioMode.A_BASELINE;
+    }
+
+    synchronized SabrWire.Timing audioTiming(final long elapsedMs) {
+        if (!audioClockActive()) {
+            return SabrWire.Timing.OMIT;
+        }
+        // Never substitute the requested preset for an actual player sample.
+        final boolean measured = audioMode == SabrBatch.AudioMode.C_RATE
+                && lastSpeed > 0 && lastSpeed < Float.POSITIVE_INFINITY;
+        return new SabrWire.Timing(elapsedMs, measured ? lastSpeed : -1);
     }
 
     synchronized boolean lateAudioActive() {
@@ -621,6 +679,7 @@ public final class SabrLog {
         summary.begin(requests, number);
         summary.calls++;
         summary.itag = itag;
+        summary.requestSegment = segment;
         summary.lastRequestMs = playerTimeMs;
         summary.lastAheadMs = positionMs - playerTimeMs;
         add(label(audio) + "REQUEST " + number + " itag=" + itag
@@ -688,7 +747,7 @@ public final class SabrLog {
         summary.bytes += delivered;
         summary.lastOutcome = reader.outcome();
         if (summary.currentCall == call) {
-            summary.state.response(reader);
+            summary.state.response(reader, summary);
         }
         if (reader.policyDecision() != SabrSession.PolicyDecision.NONE) {
             summary.lastDecision = reader.policyDecision();
@@ -836,7 +895,7 @@ public final class SabrLog {
         result.append(" firstFrameMs=").append(firstFrameMs)
                 .append(" firstPlayingMs=").append(firstPlayingMs)
                 .append(" bufferingAfterPlaying=").append(bufferingAfterPlaying);
-        if (audioProbe) {
+        if (audioMode != null) {
             result.append("\naudioProbe targetMs=90000 result=").append(audioVerdict())
                     .append(" startMs=").append(firstPlayingPosition)
                     .append(" moved=").append(movedDuringTrial)
@@ -848,7 +907,10 @@ public final class SabrLog {
                     .append(" lateUmp=").append(lateOutcome == null ? "NONE" : lateOutcome)
                     .append(" lateProtection=").append(lateProtection)
                     .append(" lateMediaEndMs=").append(lateMediaEndMs)
-                    .append(" trial=").append(clockProbe ? "B_ELAPSED" : "A_BASELINE");
+                    .append(" trial=").append(audioMode)
+                    .append(" trialSpeed=").append(trialSpeed)
+                    .append(" measuredSpeed=").append(lastSpeed)
+                    .append(" speedChangedAtMs=").append(firstSpeedChangeMs);
             if (initialProof != null) {
                 result.append(initialProof);
             }

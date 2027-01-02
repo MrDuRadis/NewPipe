@@ -48,11 +48,13 @@
     <string name="sabr_lab">Labo SABR</string>
     <string name="sabr_lab_summary">Regroupez 20 essais. Réglez la vitesse, les pauses et la fréquence des relevés. Copiez le comparatif ici.</string>
     <string name="sabr_count">%1$d essais sur %2$d • %3$d anciens essais écartés</string>
+    <string name="sabr_audio_rate">Audio C · durée et vitesse mesurée</string>
+    <string name="sabr_audio_half">Lire B ou C à 0,5× pour cet essai</string>
     <string name="sabr_audio_elapsed">Audio B · durée de session (90 s)</string>
     <string name="sabr_audio_probe">Audio A · témoin b74 (90 s)</string>
     <string name="sabr_audio_cancel">Annuler l’essai audio en attente</string>
     <string name="sabr_audio_armed">Prêt. Choisissez Arrière-plan sur une vidéo et démarrez à zéro.</string>
-    <string name="sabr_audio_help">B ajoute le temps écoulé depuis la première requête. A reprend le test b74. Choisissez un essai, puis faites un appui long sur la vidéo et démarrez en arrière-plan à zéro. Les deux essais autorisent une seule demande tardive et s’arrêtent sur refus. À la pause ou à l’erreur, copiez le comparatif ici.</string>
+    <string name="sabr_audio_help">B envoie la durée de session. C ajoute la vitesse mesurée. A reprend b74 à 1×. Choisissez un essai, puis faites un appui long sur la vidéo et démarrez en arrière-plan à zéro. À la pause ou à l’erreur, copiez le comparatif ici. Arrêtez les essais en cas de refus.</string>
     <string name="sabr_collect">Enregistrer la source active et les suivantes</string>
     <string name="sabr_speed">Vitesse temporaire des essais</string>
     <string name="sabr_pause30">Pause à 30 s</string>
@@ -76,5 +78,6 @@
         <item>0,75×</item>
         <item>1×</item>
         <item>1,25×</item>
+        <item>0,5×</item>
     </string-array>
 </resources>
