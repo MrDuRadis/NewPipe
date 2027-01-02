@@ -19,6 +19,10 @@ import androidx.preference.PreferenceManager;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import com.google.android.exoplayer2.ExoPlayer;
+import com.google.android.exoplayer2.PlaybackException;
+import com.google.android.exoplayer2.PlaybackParameters;
+import com.google.android.exoplayer2.Player;
 import com.google.android.exoplayer2.source.MediaSource;
 
 import org.junit.After;
@@ -51,6 +55,7 @@ import org.schabi.newpipe.extractor.stream.mediaformat.VideoMediaFormat;
 import org.schabi.newpipe.player.datasource.sabr.SabrBatch;
 import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
+import org.schabi.newpipe.player.datasource.sabr.SabrMp4Test;
 import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
 import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
@@ -65,6 +70,9 @@ import java.net.UnknownHostException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Resolve sources exactly as the queue does, without preparing a network connection. */
 @RunWith(AndroidJUnit4.class)
@@ -230,10 +238,11 @@ public final class SabrResolverTest {
         SabrLog.reset();
         try {
             final var info = info("Ag==");
+            final var trials = new SabrPlayback.AudioTrials();
             final var original = new SinglePlayQueue(info, 69845);
-            assertNull(SabrPlayback.audioTrialQueue(context, original));
+            assertNull(trials.prepare(context, original));
             SabrBatch.armAudio(SabrBatch.AudioMode.C_RATE, false);
-            final var trial = SabrPlayback.audioTrialQueue(context, original);
+            final var trial = trials.prepare(context, original);
             assertNotNull(trial);
             assertNotSame(original, trial);
             assertNotSame(original.getItem(), trial.getItem());
@@ -243,11 +252,11 @@ public final class SabrResolverTest {
             assertTrue(SabrBatch.audioArmed());
             final var live = new StreamInfo(YouTube.getServiceId(), URL, URL,
                     StreamType.LIVE_STREAM, "abcdefghijk", "Fixture", 0);
-            assertNull(SabrPlayback.audioTrialQueue(context, new SinglePlayQueue(live)));
+            assertNull(trials.prepare(context, new SinglePlayQueue(live)));
             original.append(List.of(new PlayQueueItem(info)));
-            assertNull(SabrPlayback.audioTrialQueue(context, original));
+            assertNull(trials.prepare(context, original));
             enable(false);
-            assertNull(SabrPlayback.audioTrialQueue(context, trial));
+            assertNull(trials.prepare(context, trial));
         } finally {
             SabrLog.reset();
         }
@@ -260,8 +269,23 @@ public final class SabrResolverTest {
             final var data = new PlayerDataSource(context, null);
             final var info = info("Ag==");
             final var player = new AudioPlaybackResolver(context, data);
+            final var trials = new SabrPlayback.AudioTrials();
+            final var original = new SinglePlayQueue(info, 69845);
             SabrBatch.armAudio(true, true);
-            final var item = tag(player.resolve(info), info);
+            final var queue = trials.prepare(context, original);
+            assertNotNull(queue);
+            final var source = player.resolve(info);
+            trials.bind(queue.getItem(), source);
+            final var item = tag(source, info);
+
+            // The previous queue can activate the same video while the new one is loading.
+            final var other = player.resolve(info);
+            trials.bind(original.getItem(), other);
+            final var oldLog = StreamInfoTag.logOf(tag(other, info));
+            SabrLog.activate(oldLog);
+            assertNull(oldLog.plan());
+            assertFalse(oldLog.isAudioTrial());
+            assertEquals(69845, original.getItem().getRecoveryPosition());
             assertTrue(SabrBatch.audioArmed());
             assertEquals(0, SabrBatch.size());
             final var log = StreamInfoTag.logOf(item);
@@ -277,6 +301,100 @@ public final class SabrResolverTest {
             assertFalse(result.contains("Ag=="));
         } finally {
             SabrLog.reset();
+        }
+    }
+
+    @Test
+    public void consecutiveAudioTrialsOpenAtZeroAndKeepTheSavedPosition() throws Exception {
+        SabrLog.reset();
+        try {
+            final var trials = new SabrPlayback.AudioTrials();
+            final var info = info("Ag==");
+            final var original = new SinglePlayQueue(info, 69845);
+            SabrBatch.armAudio(SabrBatch.AudioMode.B_ELAPSED, true);
+            playSilentTrial(trials, original, info);
+            SabrBatch.armAudio(SabrBatch.AudioMode.C_RATE, false);
+            playSilentTrial(trials, original, info);
+
+            assertEquals(69845, original.getItem().getRecoveryPosition());
+            assertEquals(2, SabrBatch.size());
+            final String result = SabrPlayback.batchReport(context, false);
+            assertTrue(result.contains("videoVsPreviousAudio=SAME"));
+            assertTrue(result.contains("trial=B_ELAPSED trialSpeed=0.5 measuredSpeed=0.5"));
+            assertTrue(result.contains("trial=C_RATE trialSpeed=1.0 measuredSpeed=1.0"));
+            assertFalse(result.contains(info.getId()));
+        } finally {
+            SabrLog.reset();
+        }
+    }
+
+    private void playSilentTrial(final SabrPlayback.AudioTrials trials,
+                                 final SinglePlayQueue original, final StreamInfo info)
+            throws Exception {
+        final var queue = trials.prepare(context, original);
+        assertNotNull(queue);
+        final var log = new SabrLog(null, true, info.getId());
+        final var source = SabrMp4Test.offlineAudioSource(StreamInfoTag.of(info).withLog(log));
+        trials.bind(queue.getItem(), source);
+        SabrLog.activate(StreamInfoTag.logOf(MediaItemTag.from(source.getMediaItem()).get()));
+        assertNotNull(log.plan());
+        final var instrumentation = InstrumentationRegistry.getInstrumentation();
+        final var reference = new AtomicReference<ExoPlayer>();
+        final var failure = new AtomicReference<PlaybackException>();
+        final var done = new CountDownLatch(1);
+        try {
+            instrumentation.runOnMainSync(() -> {
+                final var player = new ExoPlayer.Builder(context).build();
+                reference.set(player);
+                player.addListener(new Player.Listener() {
+                    @Override
+                    public void onPlayerError(final PlaybackException error) {
+                        failure.set(error);
+                        done.countDown();
+                    }
+
+                    @Override
+                    public void onIsPlayingChanged(final boolean playing) {
+                        if (playing) {
+                            final long position = player.getCurrentPosition();
+                            log.speed(player.getPlaybackParameters().speed, position);
+                            log.player(SabrLog.Event.PLAYING, position, player.getPlaybackState());
+                        }
+                    }
+
+                    @Override
+                    public void onPlaybackStateChanged(final int state) {
+                        if (state == Player.STATE_ENDED) {
+                            log.player(SabrLog.Event.ENDED, player.getCurrentPosition(), state);
+                            done.countDown();
+                        }
+                    }
+                });
+                player.setPlaybackParameters(new PlaybackParameters(log.plan().speed.value));
+                player.setMediaSource(source);
+                final long resume = queue.getItem().getRecoveryPosition();
+                if (resume != PlayQueueItem.RECOVERY_UNSET) {
+                    player.seekTo(resume);
+                }
+                player.prepare();
+                player.play();
+            });
+            assertTrue("Silent trial timed out", done.await(20, TimeUnit.SECONDS));
+            if (failure.get() != null) {
+                throw new AssertionError("Silent trial failed", failure.get());
+            }
+            final String report = log.snapshot();
+            assertTrue(report.contains("audioStart opens=1 firstOpenMs=0 lastOpenMs=0"));
+            assertTrue(report.contains("firstNonzeroOpenMs=-1 firstRequestMs=0"));
+            assertTrue(report.contains("initialCalls=1 continuations=1"));
+            assertTrue(report.contains("lastMediaEndMs=256 lastMediaCall=2"));
+            assertTrue(report.contains("result=INCOMPLETE"));
+            assertFalse(report.contains("firstPlayingMs=-1"));
+        } finally {
+            if (reference.get() != null) {
+                instrumentation.runOnMainSync(() -> reference.get().release());
+            }
+            SabrLog.activate(null);
         }
     }
 

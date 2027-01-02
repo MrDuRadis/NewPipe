@@ -75,7 +75,7 @@ service would have returned during ordinary audio-only playback.
 1. With WEB SABR enabled, open SABR lab, check **Play B or C at 0.5×**
    and choose **Audio B · elapsed session time (90 s)**. This compares
    half speed against the existing b78a1 result. No recording toggle or
-   Apply step is needed. Only the next activated audio item is armed.
+   Apply step is needed. The trial waits for a single background launch.
    Reopen the lab to cancel. A remains the b74 baseline at 1×.
 2. From the list, use **Background** on one authorized VOD longer than two
    minutes, starting at zero. Minimizing a running video can retain a video
@@ -100,8 +100,15 @@ The original compact report cannot identify which resume path ran.
 * For an armed trial, launch one YouTube VOD from the list with Background.
   The player creates a separate queue before checking for an existing player
   or a history position. Trial playback does not update watched progress.
-  Timestamp actions, enqueue operations and ordinary sessions keep their
-  usual queue selection. No automatic replay is introduced.
+  The selected queue entry owns the trial. A playlist transition or another
+  copy of the same video cannot consume it. A late resolver from a cancelled
+  or replaced selection cannot change the new trial. Auto-queue is skipped
+  for the trial. Timestamp actions and ordinary sessions keep their usual
+  queue selection. There is no automatic replay.
+* The Android regression plays two 256 ms silent fixtures through ExoPlayer
+  using the same original item with a saved position of 69,845 ms. It checks
+  each opening, continuation, measured speed and the comparison across both
+  trials. These short runs must remain INCOMPLETE at the 90 s checkpoint.
 * Check `audioStart`. A clean run has one open at zero, no nonzero open,
   one initial request and a PLAYING event near zero. Compare `continuations`
   with `timedCalls` for B and C, and with `rateMatches` for C.

@@ -125,6 +125,47 @@ public final class SabrBatchTest {
         assertFalse(direct.pauseDue(30000));
     }
 
+    private static void activateSelected(final SabrLog log) {
+        SabrBatch.selectAudio().bind(log);
+        SabrLog.activate(log);
+    }
+
+    @Test
+    public void unrelatedAudioAndLateResolversCannotConsumeTheSelectedTrial() {
+        assertNull(SabrBatch.selectAudio());
+        SabrBatch.armAudio(SabrBatch.AudioMode.B_ELAPSED, true);
+        final var unselected = new SabrLog(null, true, "same");
+        SabrLog.activate(unselected);
+        assertNull(unselected.plan());
+        assertTrue(SabrBatch.audioArmed());
+
+        final var cancelled = SabrBatch.selectAudio();
+        SabrBatch.armAudio(false);
+        SabrBatch.armAudio(SabrBatch.AudioMode.B_ELAPSED, true);
+        final var replaced = SabrBatch.selectAudio();
+        final var latest = SabrBatch.selectAudio();
+        final var selected = new SabrLog(null, true, "same");
+        latest.bind(selected);
+        for (final var old : new SabrBatch.AudioLaunch[]{cancelled, replaced}) {
+            final var stale = new SabrLog(null, true, "same");
+            old.bind(stale);
+            SabrLog.activate(stale);
+            assertNull(stale.plan());
+            assertTrue(SabrBatch.audioArmed());
+            assertEquals(0, SabrBatch.size());
+        }
+
+        SabrLog.activate(selected);
+        assertEquals(SabrBatch.Speed.HALF, selected.plan().speed);
+        assertFalse(SabrBatch.audioArmed());
+        assertEquals(1, SabrBatch.size());
+        final var subsequent = new SabrLog(null, true, "same");
+        latest.bind(subsequent);
+        SabrLog.activate(subsequent);
+        assertNull(subsequent.plan());
+        assertEquals(1, SabrBatch.size());
+    }
+
     @Test
     public void audioProbeUsesOneActivatedAudioSourceAndKeepsTheLastReport() {
         SabrBatch.armAudio(true);
@@ -134,7 +175,7 @@ public final class SabrBatchTest {
         assertNull(picture.plan());
         final var sound = new SabrLog(null, true);
         assertEquals(0, SabrBatch.size());
-        SabrLog.activate(sound);
+        activateSelected(sound);
         SabrLog.activate(sound);
         assertFalse(SabrBatch.audioArmed());
         assertEquals(SabrBatch.Speed.NORMAL, sound.plan().speed);
@@ -162,7 +203,7 @@ public final class SabrBatchTest {
         assertFalse(paired.audioClockActive());
         final var current = new SabrLog(null, true);
         assertFalse(current.audioClockActive());
-        SabrLog.activate(current);
+        activateSelected(current);
         assertTrue(current.audioClockActive());
         assertFalse(SabrBatch.audioArmed());
         current.seek(10000, 20000);
@@ -184,7 +225,7 @@ public final class SabrBatchTest {
         SabrLog.activate(paired);
         assertEquals(SabrWire.Timing.OMIT, paired.audioTiming(45));
         final var log = new SabrLog(null, true);
-        SabrLog.activate(log);
+        activateSelected(log);
         assertEquals(SabrBatch.Speed.HALF, log.plan().speed);
         assertEquals(new SabrWire.Timing(4000, -1), log.audioTiming(4000));
         log.progress(0, 0, false, true, 0.75f, -1, -1);
@@ -204,13 +245,13 @@ public final class SabrBatchTest {
     public void halfSpeedInBDoesNotSendRateOrChangeTheBaseline() {
         SabrBatch.armAudio(SabrBatch.AudioMode.B_ELAPSED, true);
         final var timed = new SabrLog(null, true);
-        SabrLog.activate(timed);
+        activateSelected(timed);
         assertEquals(SabrBatch.Speed.HALF, timed.plan().speed);
         timed.speed(0.5f, 0);
         assertEquals(new SabrWire.Timing(5000, -1), timed.audioTiming(5000));
         SabrBatch.armAudio(SabrBatch.AudioMode.A_BASELINE, true);
         final var control = new SabrLog(null, true);
-        SabrLog.activate(control);
+        activateSelected(control);
         assertEquals(SabrBatch.Speed.NORMAL, control.plan().speed);
         assertEquals(SabrWire.Timing.OMIT, control.audioTiming(5000));
         assertEquals(SabrWire.Timing.OMIT, timed.audioTiming(6000));
@@ -221,12 +262,12 @@ public final class SabrBatchTest {
         SabrBatch.armAudio(true);
         final var direct = new SabrLog(null, true);
         direct.selected(1);
-        SabrLog.activate(direct);
+        activateSelected(direct);
         assertFalse(direct.pauseDue(90000));
         assertTrue(direct.summary().contains("result=DIRECT"));
         final var seek = new SabrLog(null, true);
         SabrBatch.armAudio(true);
-        SabrLog.activate(seek);
+        activateSelected(seek);
         seek.seek(0, 90000);
         assertTrue(seek.summary().contains("result=INVALID_START_OR_TRACKS"));
     }
@@ -237,7 +278,7 @@ public final class SabrBatchTest {
         SabrBatch.armAudio(SabrBatch.AudioMode.C_RATE, false);
         log.track(true, SabrLog.Event.OPEN, 0, 0);
         log.request(true, 0, 140, 0, 0, 0, 0, null, null);
-        SabrLog.activate(log);
+        activateSelected(log);
         log.progress(69845, 0, false, true, 1, -1, -1);
         assertEquals(SabrWire.Timing.OMIT, log.audioTiming(4864));
         log.request(true, 1, 140, 0, 0, 0, 0, null, null);
@@ -276,7 +317,7 @@ public final class SabrBatchTest {
         for (final String id : new String[]{"private-a", "private-a", "private-b", null}) {
             SabrBatch.armAudio(true);
             final var log = new SabrLog(null, true, id);
-            SabrLog.activate(log);
+            activateSelected(log);
             assertTrue(log.isAudioTrial());
             log.player(SabrLog.Event.PLAYER_ERROR, 0, 2000);
         }

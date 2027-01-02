@@ -273,7 +273,9 @@ jobs:
 
           expected = {
               "audioOnlyRefusalComesFromTheAudioLoader",
+              "armedBackgroundTrialIgnoresRecoveryWithoutMutatingTheOriginalItem",
               "backgroundResolverActivatesOnlyTheArmedAudioTrial",
+              "consecutiveAudioTrialsOpenAtZeroAndKeepTheSavedPosition",
               "preservesAacSamplesAcrossResponses",
               "playsBothTracksAndSeeksToTheSecondFragment",
               "renewsBothTracksOnceAtTheFragmentBoundary",

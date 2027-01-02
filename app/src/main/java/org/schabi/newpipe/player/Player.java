@@ -203,6 +203,7 @@ public final class Player implements PlaybackListener, Listener {
     private MediaSourceManager playQueueManager;
     @Nullable private SabrBatch.Options appliedExperiment;
     @Nullable private SabrLog experimentSource;
+    private final SabrPlayback.AudioTrials audioTrials = new SabrPlayback.AudioTrials();
     private final SabrPlayback.Recovery sabrRecovery = new SabrPlayback.Recovery();
 
     @Nullable
@@ -478,7 +479,7 @@ public final class Player implements PlaybackListener, Listener {
         // A lab launch must begin at zero even if this item is already loaded or has history.
         // Leave timestamp changes, enqueue actions and ordinary playback on their usual paths.
         if (playerIntentType == PlayerIntentType.AllOthers && audioPlayerSelected()) {
-            final var trial = SabrPlayback.audioTrialQueue(context, newQueue);
+            final var trial = audioTrials.prepare(context, newQueue);
             if (trial != null) {
                 initPlayback(trial, playWhenReady);
                 return;
@@ -2148,7 +2149,7 @@ public final class Player implements PlaybackListener, Listener {
     //region Play queue, segments and streams
 
     private void maybeAutoQueueNextStream(@NonNull final StreamInfo info) {
-        if (playQueue == null || playQueue.getIndex() != playQueue.size() - 1
+        if (isAudioTrial() || playQueue == null || playQueue.getIndex() != playQueue.size() - 1
                 || getRepeatMode() != REPEAT_MODE_OFF
                 || !PlayerHelper.isAutoQueueEnabled(context)) {
             return;
@@ -2190,7 +2191,9 @@ public final class Player implements PlaybackListener, Listener {
     public MediaSource sourceOf(final PlayQueueItem item, final StreamInfo info) {
         final SabrLog denied = sabrRecovery.forItem(item);
         if (audioPlayerSelected()) {
-            return audioResolver.resolve(info, denied);
+            final var source = audioResolver.resolve(info, denied);
+            audioTrials.bind(item, source);
+            return source;
         }
 
         if (isAudioOnly && videoResolver.getStreamSourceType().orElse(

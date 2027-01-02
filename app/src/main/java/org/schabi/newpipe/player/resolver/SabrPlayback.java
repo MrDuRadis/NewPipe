@@ -32,6 +32,7 @@ import org.schabi.newpipe.util.ListHelper;
 import org.schabi.newpipe.util.external_communication.ShareUtils;
 
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.WeakHashMap;
 
@@ -44,20 +45,38 @@ public final class SabrPlayback {
                 .getBoolean(context.getString(R.string.web_sabr_key), false);
     }
 
-    // Only an explicit single-item background launch can opt out of queue and history resume.
-    // The next activated source still consumes the arm, so preloading cannot steal a trial.
-    @Nullable
-    public static SinglePlayQueue audioTrialQueue(final Context context, final PlayQueue queue) {
-        if (!SabrBatch.audioArmed() || !(queue instanceof SinglePlayQueue)
-                || queue.size() != 1 || !isEnabled(context)) {
-            return null;
+    // One selector per player. A different queue entry for the same URL is not the trial.
+    public static final class AudioTrials {
+        private WeakReference<PlayQueueItem> target = new WeakReference<>(null);
+        @Nullable private SabrBatch.AudioLaunch launch;
+
+        @Nullable
+        public synchronized SinglePlayQueue prepare(final Context context, final PlayQueue queue) {
+            if (!SabrBatch.audioArmed() || !(queue instanceof SinglePlayQueue)
+                    || queue.size() != 1 || !isEnabled(context)) {
+                return null;
+            }
+            final PlayQueueItem item = queue.getItem();
+            if (item == null || item.getServiceId() != ServiceList.YouTube.getServiceId()
+                    || item.getStreamType() != StreamType.VIDEO_STREAM) {
+                return null;
+            }
+            launch = SabrBatch.selectAudio();
+            if (launch == null) {
+                return null;
+            }
+            final var fresh = item.copyWithoutRecovery();
+            target = new WeakReference<>(fresh);
+            return new SinglePlayQueue(fresh);
         }
-        final PlayQueueItem item = queue.getItem();
-        if (item == null || item.getServiceId() != ServiceList.YouTube.getServiceId()
-                || item.getStreamType() != StreamType.VIDEO_STREAM) {
-            return null;
+
+        public synchronized void bind(final PlayQueueItem item,
+                                      @Nullable final MediaSource source) {
+            if (launch != null && item == target.get() && source != null) {
+                MediaItemTag.from(source.getMediaItem()).map(StreamInfoTag::logOf)
+                        .ifPresent(launch::bind);
+            }
         }
-        return new SinglePlayQueue(item.copyWithoutRecovery());
     }
 
     private static String build(final Context context) {

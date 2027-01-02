@@ -282,6 +282,7 @@ public final class SabrLateAudioTest {
             final var loader = open(script, log, positions);
             try {
                 SabrBatch.armAudio(mode, true);
+                SabrBatch.selectAudio().bind(log);
                 SabrLog.activate(log);
                 log.progress(0, 0, false, true, 0.5f, -1, -1);
                 log.player(SabrLog.Event.PLAYING, 0, 3);
@@ -368,6 +369,7 @@ public final class SabrLateAudioTest {
                 () -> 69845);
         try {
             SabrBatch.armAudio(SabrBatch.AudioMode.C_RATE, false);
+            SabrBatch.selectAudio().bind(log);
             loader.open(spec());
             SabrLog.activate(log);
             log.speed(1f, 0);

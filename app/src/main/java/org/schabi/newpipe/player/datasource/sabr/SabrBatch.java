@@ -12,6 +12,7 @@ public final class SabrBatch {
     static final Options AUDIO_PROBE = new Options(AudioMode.A_BASELINE, false);
     static final Options AUDIO_CLOCK = new Options(AudioMode.B_ELAPSED, false);
     @Nullable private static Options pendingAudio;
+    @Nullable private static AudioLaunch selectedAudio;
     private static int evicted;
     @Nullable private static SabrLog attached;
     @Nullable private static SabrLog recording;
@@ -96,8 +97,25 @@ public final class SabrBatch {
         return pendingAudio != null;
     }
 
-    // Only the next activated audio item consumes this flag. Do not start playback,
-    // modify the current item, or count a resolver preload as a trial.
+    // Resolution runs off the player thread. Keep only a session key, never the source.
+    // A delayed resolver can only update its own launch, even after cancellation or rearming.
+    public static final class AudioLaunch {
+        @Nullable private volatile String sessionKey;
+
+        private AudioLaunch() { }
+
+        public void bind(final SabrLog log) {
+            sessionKey = log.sessionKey;
+        }
+    }
+
+    @Nullable
+    public static synchronized AudioLaunch selectAudio() {
+        selectedAudio = pendingAudio == null ? null : new AudioLaunch();
+        return selectedAudio;
+    }
+
+    // Only activation of the selected background item consumes the request.
     public static void armAudio(final boolean arm) {
         armAudio(arm, false);
     }
@@ -105,10 +123,12 @@ public final class SabrBatch {
     public static synchronized void armAudio(final boolean arm, final boolean includeElapsed) {
         final Options trial = includeElapsed ? AUDIO_CLOCK : AUDIO_PROBE;
         pendingAudio = arm ? trial : null;
+        selectedAudio = null;
     }
 
     public static synchronized void armAudio(final AudioMode mode, final boolean halfSpeed) {
         pendingAudio = new Options(mode, halfSpeed);
+        selectedAudio = null;
     }
 
     static boolean isAudioProbe(@Nullable final Options trial) {
@@ -119,10 +139,12 @@ public final class SabrBatch {
         if (attached != log) {
             finish();
             attached = log;
-            if (pendingAudio != null && log != null && log.audioOnly() && log.enabled()
-                    && !log.finished()) {
+            if (pendingAudio != null && selectedAudio != null && log != null
+                    && log.sessionKey.equals(selectedAudio.sessionKey)
+                    && log.audioOnly() && log.enabled() && !log.finished()) {
                 start(pendingAudio);
                 pendingAudio = null;
+                selectedAudio = null;
             } else {
                 start(options);
             }
@@ -167,6 +189,7 @@ public final class SabrBatch {
         recording = null;
         options = null;
         pendingAudio = null;
+        selectedAudio = null;
         HISTORY.clear();
         evicted = 0;
     }

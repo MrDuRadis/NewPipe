@@ -37,6 +37,7 @@ import com.google.android.exoplayer2.util.MimeTypes;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics;
+import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
 
 import com.google.protobuf.CodedInputStream;
 
@@ -385,6 +386,13 @@ public final class SabrMp4Test {
         return new SabrDataSource("https://fixture.googlevideo.com/videoplayback?expire=200",
                 new SabrTrack("v", itag, 7, "", audio, 1, "x"),
                 new byte[]{1}, new byte[]{2}, client, () -> 99000L);
+    }
+
+    // Two 128 ms silent fragments. Keep the queue tag on the actual ExoPlayer source.
+    public static MediaSource offlineAudioSource(final StreamInfoTag tag) throws IOException {
+        final var audio = fixture(true, new AtomicInteger());
+        audio.attachLog(StreamInfoTag.logOf(tag));
+        return SabrMediaSource.create(256, audio, null, null, tag);
     }
 
     // Give the short offline probe the same observation path as the live probe.
