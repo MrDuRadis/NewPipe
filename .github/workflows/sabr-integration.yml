@@ -1,0 +1,51 @@
+# AI-generated offline integration check for the two experimental forks.
+name: SABR integration
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - '.github/workflows/sabr-integration.yml'
+      - 'sabr-integration/**'
+      - 'app/src/**/datasource/sabr/**'
+      - 'gradle/libs.versions.toml'
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    if: github.repository == 'MrDuRadis/NewPipe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: NewPipe
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: MrDuRadis/NewPipeExtractor
+          ref: ee212ed23e89750f1d96bbb1c870a5f77d8eddfa
+          path: NewPipeExtractor
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+      - name: Verify the offline and live probe result parser
+        working-directory: NewPipe
+        run: python3 sabr-integration/test_playback_probe.py
+      - name: Test isolated player preparation and diagnostic categories
+        working-directory: NewPipeExtractor
+        run: >-
+          ./gradlew :extractor:test
+          --tests org.schabi.newpipe.extractor.services.youtube.YoutubePlayerHelperTest
+          --tests org.schabi.newpipe.extractor.services.youtube.extractors.WebSabrSessionTest
+          --tests org.schabi.newpipe.extractor.services.youtube.extractors.WebSabrExtractionTest
+          -Ddownloader=MOCK --stacktrace
+      - name: Test the extractor and the Android transport together
+        working-directory: NewPipe
+        run: ./gradlew -p sabr-integration testDebugUnitTest --stacktrace

@@ -2,10 +2,11 @@ package org.schabi.newpipe.player.mediaitem;
 
 import com.google.android.exoplayer2.MediaItem;
 
-import org.schabi.newpipe.extractor.stream.AudioStream;
+import org.schabi.newpipe.player.datasource.sabr.SabrLog;
+import org.schabi.newpipe.player.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamType;
-import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.util.image.ImageStrategy;
 
 import java.util.Collections;
@@ -14,6 +15,7 @@ import java.util.Optional;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
 
 /**
  * This {@link MediaItemTag} object contains metadata for a resolved stream
@@ -30,11 +32,31 @@ public final class StreamInfoTag implements MediaItemTag {
     private final MediaItemTag.AudioTrack audioTrack;
     @Nullable
     private final Object extras;
+    @Nullable
+    private final SabrLog sabrLog;
+
+    @Nullable
+    public static SabrLog logOf(@Nullable final MediaItemTag tag) {
+        return tag instanceof StreamInfoTag info && info.sabrLog != null
+                && info.sabrLog.enabled() ? info.sabrLog : null;
+    }
+
+    public StreamInfoTag withLog(@Nullable final SabrLog log) {
+        return new StreamInfoTag(streamInfo, quality, audioTrack, extras, log);
+    }
 
     private StreamInfoTag(@NonNull final StreamInfo streamInfo,
                           @Nullable final MediaItemTag.Quality quality,
                           @Nullable final MediaItemTag.AudioTrack audioTrack,
                           @Nullable final Object extras) {
+        this(streamInfo, quality, audioTrack, extras, null);
+    }
+
+    private StreamInfoTag(@NonNull final StreamInfo streamInfo,
+                          @Nullable final MediaItemTag.Quality quality,
+                          @Nullable final MediaItemTag.AudioTrack audioTrack,
+                          @Nullable final Object extras, @Nullable final SabrLog log) {
+        sabrLog = log;
         this.streamInfo = streamInfo;
         this.quality = quality;
         this.audioTrack = audioTrack;
@@ -46,7 +68,18 @@ public final class StreamInfoTag implements MediaItemTag {
                                    final int selectedVideoStreamIndex,
                                    @NonNull final List<AudioStream> audioStreams,
                                    final int selectedAudioStreamIndex) {
-        final Quality quality = Quality.of(sortedVideoStreams, selectedVideoStreamIndex);
+        return of(streamInfo, sortedVideoStreams, selectedVideoStreamIndex,
+                audioStreams, selectedAudioStreamIndex, 0);
+    }
+
+    public static StreamInfoTag of(@NonNull final StreamInfo streamInfo,
+                                   @NonNull final List<VideoStream> sortedVideoStreams,
+                                   final int selectedVideoStreamIndex,
+                                   @NonNull final List<AudioStream> audioStreams,
+                                   final int selectedAudioStreamIndex,
+                                   @StringRes final int sabrFallback) {
+        final Quality quality = Quality.of(sortedVideoStreams, selectedVideoStreamIndex,
+                sabrFallback);
         final AudioTrack audioTrack =
                 AudioTrack.of(audioStreams, selectedAudioStreamIndex);
         return new StreamInfoTag(streamInfo, quality, audioTrack, null);
@@ -134,6 +167,6 @@ public final class StreamInfoTag implements MediaItemTag {
 
     @Override
     public StreamInfoTag withExtras(@NonNull final Object extra) {
-        return new StreamInfoTag(streamInfo, quality, audioTrack, extra);
+        return new StreamInfoTag(streamInfo, quality, audioTrack, extra, sabrLog);
     }
 }

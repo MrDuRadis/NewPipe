@@ -123,7 +123,14 @@ open class App :
 
         configureRxJavaErrorHandler()
 
-        YoutubeStreamExtractor.setPoTokenProvider(PoTokenProviderImpl)
+        val webSabrKey = getString(R.string.web_sabr_key)
+        YoutubeStreamExtractor.setPoTokenProvider { videoId ->
+            if (prefs.getBoolean(webSabrKey, false)) {
+                PoTokenProviderImpl.getWebClientPoToken(videoId)
+            } else {
+                null
+            }
+        }
     }
 
     override fun newImageLoader(context: Context): ImageLoader = ImageLoader

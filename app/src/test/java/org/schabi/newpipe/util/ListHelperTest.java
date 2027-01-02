@@ -1,10 +1,11 @@
 package org.schabi.newpipe.util;
 
+import org.schabi.newpipe.player.stream.DeliveryMethod;
 import org.junit.Test;
 import org.schabi.newpipe.extractor.MediaFormat;
-import org.schabi.newpipe.extractor.stream.AudioStream;
+import org.schabi.newpipe.player.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.AudioTrackType;
-import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.newpipe.player.stream.VideoStream;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -442,12 +443,8 @@ public class ListHelperTest {
     private static AudioStream generateAudioStream(@NonNull final String id,
                                                    @Nullable final MediaFormat mediaFormat,
                                                    final int averageBitrate) {
-        return new AudioStream.Builder()
-                .setId(id)
-                .setContent("", true)
-                .setMediaFormat(mediaFormat)
-                .setAverageBitrate(averageBitrate)
-                .build();
+        return new AudioStream(id, "", mediaFormat, averageBitrate,
+                null, null, null);
     }
 
     private static AudioStream generateAudioTrack(
@@ -455,15 +452,8 @@ public class ListHelperTest {
             @Nullable final String trackId,
             @Nullable final Locale locale,
             @Nullable final AudioTrackType trackType) {
-        return new AudioStream.Builder()
-                .setId(id)
-                .setContent("", true)
-                .setMediaFormat(MediaFormat.M4A)
-                .setAverageBitrate(128)
-                .setAudioTrackId(trackId)
-                .setAudioLocale(locale)
-                .setAudioTrackType(trackType)
-                .build();
+        return new AudioStream(id, "", MediaFormat.M4A, 128,
+                trackId, locale, trackType);
     }
 
     @NonNull
@@ -471,12 +461,7 @@ public class ListHelperTest {
                                                    @Nullable final MediaFormat mediaFormat,
                                                    @NonNull final String resolution,
                                                    final boolean isVideoOnly) {
-        return new VideoStream.Builder()
-                .setId(id)
-                .setContent("", true)
-                .setIsVideoOnly(isVideoOnly)
-                .setResolution(resolution)
-                .setMediaFormat(mediaFormat)
-                .build();
+        return new VideoStream(id, "", mediaFormat, resolution, isVideoOnly,
+                DeliveryMethod.PROGRESSIVE_HTTP, null);
     }
 }

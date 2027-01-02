@@ -27,6 +27,7 @@ import org.schabi.newpipe.extractor.exceptions.SoundCloudGoPlusContentException
 import org.schabi.newpipe.extractor.exceptions.UnsupportedContentInCountryException
 import org.schabi.newpipe.extractor.exceptions.YoutubeMusicPremiumContentException
 import org.schabi.newpipe.ktx.isNetworkRelated
+import org.schabi.newpipe.player.datasource.sabr.SabrDataSource
 import org.schabi.newpipe.player.mediasource.FailedMediaSource
 import org.schabi.newpipe.player.resolver.PlaybackResolver
 import org.schabi.newpipe.util.text.getText
@@ -173,11 +174,22 @@ class ErrorInfo private constructor(
 
         fun throwableListToStringList(throwableList: List<Throwable>) = throwableList.map { it.stackTraceToString() }.toTypedArray()
 
+        private fun sabrProtectionMessage(throwable: Throwable?): ErrorMessage? {
+            val failure = SabrDataSource.ResponseFailure.find(throwable)
+            if (failure !is SabrDataSource.ProtectionFailure) return null
+            return when {
+                failure.isAttestationRequired() -> ErrorMessage(R.string.sabr_attestation_required)
+                failure.isPendingWithoutMedia() -> ErrorMessage(R.string.sabr_pending_without_media)
+                else -> null
+            }
+        }
+
         fun getMessage(
             throwable: Throwable?,
             action: UserAction?,
             serviceId: Int?
         ): ErrorMessage {
+            sabrProtectionMessage(throwable)?.let { return it }
             return when {
                 // player exceptions
                 // some may be IOException, so do these checks before isNetworkRelated!
@@ -325,6 +337,7 @@ class ErrorInfo private constructor(
         }
 
         fun isRetryable(throwable: Throwable?): Boolean {
+            if (sabrProtectionMessage(throwable) != null) return false
             return when (throwable) {
                 // if we know the content is surely not available, retrying won't help
                 is ContentNotAvailableException -> !isContentSurelyNotAvailable(throwable)

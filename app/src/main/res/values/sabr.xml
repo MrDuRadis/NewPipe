@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_sabr_key" translatable="false">experimental_web_sabr</string>
+    <string name="web_sabr_title">Try YouTube WEB SABR</string>
+    <string name="web_sabr_summary">Prefer WEB SABR for compatible videos and background audio. Reopen the video after changing this setting. Downloads use ordinary URLs.</string>
+    <string name="sabr_no_session">SABR · No usable WEB session</string>
+    <string name="sabr_web_no_provider">SABR · No WEB provider</string>
+    <string name="sabr_web_provider_unavailable">SABR · WEB provider unavailable</string>
+    <string name="sabr_web_provider_error">SABR · WEB provider failed</string>
+    <string name="sabr_web_incomplete_tokens">SABR · Incomplete WEB tokens</string>
+    <string name="sabr_web_request_failed">SABR · WEB request failed</string>
+    <string name="sabr_web_http_error">SABR · WEB player HTTP error</string>
+    <string name="sabr_web_missing_status">SABR · Missing WEB status</string>
+    <string name="sabr_web_unknown_status">SABR · Unknown WEB status</string>
+    <string name="sabr_web_login_required">SABR · WEB sign-in required</string>
+    <string name="sabr_web_login_required_verification">SABR · WEB verification required</string>
+    <string name="sabr_web_content_check_required">SABR · Content check required</string>
+    <string name="sabr_web_age_check_required">SABR · Age check required</string>
+    <string name="sabr_web_live_stream_offline">SABR · Live stream offline</string>
+    <string name="sabr_web_unplayable">SABR · WEB playback unavailable</string>
+    <string name="sabr_web_unplayable_client">SABR · WEB client unsupported</string>
+    <string name="sabr_web_unplayable_region">SABR · WEB region restriction</string>
+    <string name="sabr_web_unplayable_try_later">SABR · WEB temporarily unavailable</string>
+    <string name="sabr_web_player_error">SABR · WEB player error</string>
+    <string name="sabr_web_wrong_video">SABR · WEB video mismatch</string>
+    <string name="sabr_web_no_endpoint">SABR · No SABR URL</string>
+    <string name="sabr_web_no_config">SABR · No WEB playback config</string>
+    <string name="sabr_web_no_formats">SABR · No WEB formats</string>
+    <string name="sabr_web_url_preparation_failed">SABR · Could not prepare the WEB media URL</string>
+    <string name="sabr_web_invalid_endpoint">SABR · Invalid SABR URL</string>
+    <string name="sabr_web_no_audio">SABR · No WEB audio tracks</string>
+    <string name="sabr_web_format_error">SABR · WEB track parsing failed</string>
+    <string name="sabr_web_available">SABR · WEB selection failed</string>
+    <string name="sabr_web_not_requested">SABR · WEB session not requested</string>
+    <string name="sabr_no_audio">SABR · No compatible M4A audio</string>
+    <string name="sabr_language">SABR · Audio track unavailable</string>
+    <string name="sabr_no_video">SABR · No compatible AVC video</string>
+    <string name="sabr_video_filtered">SABR · Video filtered out</string>
+    <string name="sabr_resolution">SABR · Quality unavailable</string>
+    <string name="sabr_expired">SABR · WEB session expired</string>
+    <string name="sabr_invalid">SABR · Invalid WEB session</string>
+    <string name="sabr_not_vod">SABR · On-demand only</string>
+    <string name="sabr_reopen">SABR · Reopen the video</string>
+    <string name="sabr_copy_log_key" translatable="false">sabr_copy_log</string>
+    <string name="sabr_copy_log">Copy SABR log</string>
+    <string name="sabr_log_empty">Enable WEB SABR and reopen a video first.</string>
+    <string name="sabr_web_no_player_context">SABR · WEB player version missing</string>
+    <string name="sabr_media_denied">SABR · HTTP 403 · Direct playback</string>
+    <string name="sabr_media_incomplete">SABR · Incomplete media · Direct playback</string>
+    <string name="sabr_attestation_required">YouTube requires stream attestation. This SABR session cannot continue. You can open the video in YouTube or in your browser.</string>
+    <string name="sabr_pending_without_media">The SABR stream stopped delivering media while stream protection was still pending. This session cannot continue. You can open the video in YouTube or in your browser.</string>
+    <string name="sabr_lab_key" translatable="false">sabr_lab</string>
+    <string name="sabr_save_key" translatable="false">sabr_save_batch</string>
+    <string name="sabr_lab">SABR lab</string>
+    <string name="sabr_lab_summary">Group up to 20 playback trials. Choose speed, pauses and sampling. Copy a comparison here.</string>
+    <string name="sabr_count">%1$d of %2$d trials • %3$d older trials omitted</string>
+    <string name="sabr_audio_rate">Audio C · elapsed time and measured speed</string>
+    <string name="sabr_audio_half">Play B or C at 0.5× for this trial</string>
+    <string name="sabr_audio_elapsed">Audio B · elapsed session time (90 s)</string>
+    <string name="sabr_audio_probe">Audio A · b74 baseline (90 s)</string>
+    <string name="sabr_audio_cancel">Cancel the pending audio test</string>
+    <string name="sabr_audio_armed">Ready. Choose Background on a single video. This trial starts at zero.</string>
+    <string name="sabr_audio_help">Choose B for elapsed time or C to add measured speed. A repeats b74 at 1×. Long-press the same video in the list and choose Background for each trial. The trial starts at zero and preserves saved progress. Copy the comparison before closing the app. Stop on refusal. General collection preferences apply after the active audio trial. Wait for playback to start.</string>
+    <string name="sabr_collect">Record the active and following sources</string>
+    <string name="sabr_speed">Temporary speed during tests</string>
+    <string name="sabr_pause30">Pause once at 30 s</string>
+    <string name="sabr_pause90">Pause once at 90 s</string>
+    <string name="sabr_dense">Sample every second instead of every 5 s</string>
+    <string name="sabr_lab_help">Apply before opening a video for a full trial. Resume pauses manually. Each new source counts as a trial. The last 20 are held in memory. Save the batch in Video and audio before closing the app or disabling SABR.</string>
+    <string name="sabr_apply">Apply</string>
+    <string name="sabr_mark">Mark this moment</string>
+    <string name="sabr_marked">Marker added</string>
+    <string name="sabr_copy_batch">Copy comparison</string>
+    <string name="sabr_clear_batch">Clear batch</string>
+    <string name="sabr_clear_confirm">Stop recording and clear all trials from memory?</string>
+    <string name="sabr_save">Save SABR batch (.txt)</string>
+    <string name="sabr_save_summary">Export the detailed trials to a file of your choice. No automatic uploads.</string>
+    <string name="sabr_saved">SABR batch saved</string>
+    <string name="sabr_save_error">Could not save the SABR batch. Check the destination.</string>
+    <string name="sabr_batch_empty">Start recording in SABR lab and open a video.</string>
+    <string name="sabr_log_summary">Copy the most recent log without video IDs, links or tokens. Turning SABR off clears the log and the batch.</string>
+    <string-array name="sabr_speeds">
+        <item>Player speed</item>
+        <item>0.75×</item>
+        <item>1×</item>
+        <item>1.25×</item>
+        <item>0.5×</item>
+    </string-array>
+</resources>

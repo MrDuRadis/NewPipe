@@ -2,6 +2,12 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      sabr_live_video_id:
+        description: "Optional authorized public YouTube test ID (11 characters, silent VOD ≥120 s). Leave empty for offline CI."
+        required: false
+        type: string
+        default: ''
   pull_request:
     branches:
       - dev
@@ -31,40 +37,179 @@ on:
 
 jobs:
   build-and-test-jvm:
+    if: github.event_name != 'workflow_dispatch' || inputs.sabr_live_video_id == ''
     runs-on: ubuntu-latest
 
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v6
-      - uses: gradle/actions/wrapper-validation@v6
+      - &checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - &extractor
+        name: Check out the matching extractor
+        uses: actions/checkout@v6
+        with:
+          repository: MrDuRadis/NewPipeExtractor
+          ref: ee212ed23e89750f1d96bbb1c870a5f77d8eddfa
+          path: NewPipeExtractor
+          persist-credentials: false
+      - &wrapper
+        uses: gradle/actions/wrapper-validation@v6
 
-      - name: create and checkout branch
+      - &branch
+        name: create and checkout branch
         # push events already checked out the branch
         if: github.event_name == 'pull_request'
         env:
           BRANCH: ${{ github.head_ref }}
         run: git checkout -B "$BRANCH"
 
-      - name: set up JDK
+      - &jdk
+        name: set up JDK
         uses: actions/setup-java@v5
         with:
-          java-version: 21
+          java-version: |
+            17
+            21
           distribution: "temurin"
           cache: 'gradle'
 
-      - name: Build debug APK and run jvm tests
+      - &preview-id
+        name: Isolate the SABR preview from previous debug signatures
+        if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
+        run: echo "ORG_GRADLE_PROJECT_sabrPreview=${GITHUB_RUN_NUMBER}a${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+
+      - name: Run JVM tests and lint (also build APK outside SABR previews)
         # use lintDebug to also run ktlint on shared files
-        run: ./gradlew assembleContinuous lintDebug testDebugUnitTest --stacktrace -DskipFormatKtlint
+        run: |
+          if [[ -n "${ORG_GRADLE_PROJECT_sabrPreview:-}" ]]; then
+            # Keep tests and lint in separate processes to bound peak memory.
+            options=(--no-daemon --stacktrace -DskipFormatKtlint
+              -Pkotlin.compiler.execution.strategy=in-process
+              "-Dorg.gradle.jvmargs=-Xmx4096M --add-opens jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED")
+            ./gradlew testDebugUnitTest --max-workers=2 "${options[@]}"
+            ./gradlew lintDebug --max-workers=1 "${options[@]}"
+          else
+            ./gradlew assembleContinuous lintDebug testDebugUnitTest --stacktrace -DskipFormatKtlint
+          fi
+
+      - name: Verify the WEB session cache regressions
+        if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          name = 'org.schabi.newpipe.util.potoken.WebProofSessionCacheTest'
+          report = Path('app/build/test-results/testDebugUnitTest') / f'TEST-{name}.xml'
+          suite = ET.parse(report).getroot()
+          expected = {
+              'failedInitializationNeverPublishesPartialSession',
+              'expiredGeneratorStaysAliveUntilItsLastReaderFinishes',
+              'lateFailureDoesNotInvalidateTheReplacement',
+              'cachedFailureRecoversOnceAndClosesBothFailedGenerators',
+              'recoveryKeepsTheReplacementMetadata',
+              'cancellationDoesNotStartRecovery',
+          }
+          passed = {case.attrib['name'] for case in suite.findall('testcase')
+                    if all(case.find(tag) is None for tag in ('error', 'failure', 'skipped'))}
+          if expected - passed:
+              raise SystemExit(f'Missing or unsuccessful cache tests: {sorted(expected - passed)}')
+          print(f'WEB session cache tests passed: {len(expected)}')
+          PY
 
       - name: Upload APK
+        if: env.ORG_GRADLE_PROJECT_sabrPreview == ''
         uses: actions/upload-artifact@v7
         with:
           name: app
           path: app/build/outputs/apk/continuous/*.apk
 
+  # R8 can run alongside the JVM checks without sharing their Gradle heap.
+  assemble-preview:
+    if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      candidate: ${{ steps.stage.outputs.artifact-id }}
+      checksum: ${{ steps.hash.outputs.sha256 }}
+    steps:
+      - *checkout
+      - *extractor
+      - *wrapper
+      - *branch
+      - *jdk
+      - *preview-id
+      - name: Build the minified SABR preview
+        run: >-
+          ./gradlew assembleContinuous --max-workers=2 --no-daemon --stacktrace
+          -DskipFormatKtlint -Pkotlin.compiler.execution.strategy=in-process
+          "-Dorg.gradle.jvmargs=-Xmx4096M --add-opens jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED"
+      - name: Record the APK checksum
+        id: hash
+        run: |
+          apk=app/build/outputs/apk/continuous/app-continuous.apk
+          echo "sha256=$(sha256sum "$apk" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Stage the unverified APK for the installation check
+        id: stage
+        uses: actions/upload-artifact@v7
+        with:
+          name: unverified-b${{ github.run_number }}a${{ github.run_attempt }}
+          path: app/build/outputs/apk/continuous/app-continuous.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  install-preview:
+    if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
+    needs: [build-and-test-jvm, assemble-preview]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ needs.assemble-preview.outputs.candidate }}
+          merge-multiple: true
+          path: preview
+      - name: Check that the APK matches the build
+        env:
+          SHA256: ${{ needs.assemble-preview.outputs.checksum }}
+        run: echo "$SHA256  preview/app-continuous.apk" | sha256sum --check
+      - name: Verify the preview package and signer
+        run: |
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify --print-certs preview/app-continuous.apk
+          package=$("$tools/aapt" dump badging preview/app-continuous.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          [[ "$package" =~ ^org[.]schabi[.]newpipe[.]sabr[.]b${GITHUB_RUN_NUMBER}a[0-9]+$ ]]
+          echo "PREVIEW_APP_ID=$package" >> "$GITHUB_ENV"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the uploaded APK on Android 15
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          script: |
+            adb install preview/app-continuous.apk
+            adb shell pm path "$PREVIEW_APP_ID" | grep '^package:'
+      - name: Upload the checked APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: app
+          path: preview/app-continuous.apk
+          if-no-files-found: error
+
   test-android:
+    if: github.event_name != 'workflow_dispatch' || inputs.sabr_live_video_id == ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -82,6 +227,15 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check out the matching extractor
+        uses: actions/checkout@v6
+        with:
+          repository: MrDuRadis/NewPipeExtractor
+          ref: ee212ed23e89750f1d96bbb1c870a5f77d8eddfa
+          path: NewPipeExtractor
+          persist-credentials: false
 
       - name: Enable KVM
         run: |
@@ -92,7 +246,9 @@ jobs:
       - name: set up JDK
         uses: actions/setup-java@v5
         with:
-          java-version: 21
+          java-version: |
+            17
+            21
           distribution: "temurin"
           cache: 'gradle'
 
@@ -102,7 +258,57 @@ jobs:
           api-level: ${{ matrix.api-level }}
           target: ${{ matrix.target }}
           arch: ${{ matrix.arch }}
-          script: ./gradlew connectedCheck --stacktrace
+          script: |
+            ./gradlew connectedCheck --stacktrace
+            if [ "$SABR_PREFLIGHT" = "true" ]; then PROBE_MODE=offline python3 sabr-integration/run-playback-probe.py; fi
+        env:
+          SABR_PREFLIGHT: ${{ github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android' && matrix.api-level == 35 }}
+
+      - name: Verify the SABR playback tests on this fork
+        if: github.repository == 'MrDuRadis/NewPipe' && github.head_ref == 'experiment/sabr-android'
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          expected = {
+              "audioOnlyRefusalComesFromTheAudioLoader",
+              "audioOnlyPendingWithoutMediaHasItsOwnErrorMessage",
+              "armedBackgroundTrialIgnoresRecoveryWithoutMutatingTheOriginalItem",
+              "backgroundResolverActivatesOnlyTheArmedAudioTrial",
+              "consecutiveAudioTrialsOpenAtZeroAndKeepTheSavedPosition",
+              "preservesAacSamplesAcrossResponses",
+              "playsBothTracksAndSeeksToTheSecondFragment",
+              "renewsBothTracksOnceAtTheFragmentBoundary",
+              "playsBothTracksPastOneMinuteWithoutRebuffering",
+              "reportsAttestationAtVideoBoundaryWithoutRetryOrFallback",
+              "resolvesWebInBothPlayersAndPreservesQueueMetadata",
+              "showsTheActualFallbackWithoutChangingQualityIndices",
+              "distinguishesWebFailuresForEachItem",
+              "liveProbeReportsOnlyTheExtractionCategory",
+              "describesPreparationFailureBeforeAnyMediaRequest",
+              "recoversOnlyTheDeniedQueueEntryAndKeepsItsLog",
+              "recoversIncompleteStartupResponseWithoutReportingADenial",
+              "recoversAudioAfterOpeningDenial",
+              "refusesFallbackWithoutADirectSourceOrAfterReady",
+              "invalidatesOnlyStreamEntriesForTheSelectedService",
+              "exportsOnlyActivatedTrialsAndInflatesTheLab",
+              "exportsOnlyTheActiveItemWithoutIdentifiersOrCredentials",
+              "fallsBackBeforePlaybackWhenWebSessionIsIncomplete",
+          }
+          found = set()
+          for report in pathlib.Path("app/build/outputs").rglob("TEST-*.xml"):
+              for case in ET.parse(report).iter("testcase"):
+                  suite = case.get("classname", "").split(".")[-1]
+                  if suite in ("SabrMp4Test", "SabrResolverTest"):
+                      name = case.get("name")
+                      if any(case.find(tag) is not None for tag in ("error", "failure", "skipped")):
+                          raise SystemExit(f"{suite}.{name} did not pass")
+                      print(f"{suite}.{name} PASSED")
+                      found.add(name)
+          if expected - found:
+              raise SystemExit(f"Missing SABR test results: {sorted(expected - found)}")
+          PY
 
       - name: Upload test report when tests fail # because the printed out stacktrace (console) is too short, see also #7553
         uses: actions/upload-artifact@v7
@@ -110,3 +316,54 @@ jobs:
         with:
           name: android-test-report-api${{ matrix.api-level }}
           path: app/build/reports/androidTests/connected/**
+
+  sabr-probe:
+    name: SABR probe (YouTube)
+    if: >-
+      github.repository == 'MrDuRadis/NewPipe' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/experiment/sabr-android' && inputs.sabr_live_video_id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check out the matching extractor
+        uses: actions/checkout@v6
+        with:
+          repository: MrDuRadis/NewPipeExtractor
+          ref: ee212ed23e89750f1d96bbb1c870a5f77d8eddfa
+          path: NewPipeExtractor
+          persist-credentials: false
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: set up JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: |
+            17
+            21
+          distribution: "temurin"
+          cache: 'gradle'
+
+      - name: Build the instrumented app
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -DskipFormatKtlint
+
+      - name: Run one isolated playback probe
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PROBE_MODE: live
+          PROBE_VIDEO_ID: ${{ inputs.sabr_live_video_id || '' }}
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          script: python3 sabr-integration/run-playback-probe.py

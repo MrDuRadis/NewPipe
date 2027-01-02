@@ -63,11 +63,12 @@ import com.google.android.exoplayer2.video.VideoSize;
 import org.schabi.newpipe.App;
 import org.schabi.newpipe.R;
 import org.schabi.newpipe.databinding.PlayerBinding;
-import org.schabi.newpipe.extractor.MediaFormat;
-import org.schabi.newpipe.extractor.stream.AudioStream;
+import org.schabi.newpipe.player.resolver.SabrPlayback;
+import org.schabi.newpipe.player.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamSegment;
-import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.newpipe.player.stream.DeliveryMethod;
+import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.views.ChaptersSeekBar;
 import org.schabi.newpipe.fragments.detail.VideoDetailFragment;
 import org.schabi.newpipe.ktx.AnimationType;
@@ -76,6 +77,7 @@ import org.schabi.newpipe.player.gesture.BasePlayerGestureListener;
 import org.schabi.newpipe.player.gesture.DisplayPortion;
 import org.schabi.newpipe.player.helper.PlayerHelper;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
+import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
 import org.schabi.newpipe.player.playback.SurfaceHolderCallback;
 import org.schabi.newpipe.player.playqueue.PlayQueue;
 import org.schabi.newpipe.player.playqueue.PlayQueueItem;
@@ -1122,10 +1124,8 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
 
                 case VIDEO_STREAM:
                 case POST_LIVE_STREAM:
-                    if (player.getCurrentMetadata() != null
-                            && player.getCurrentMetadata().getMaybeQuality().isEmpty()
-                            || (info.getVideoStreams().isEmpty()
-                            && info.getVideoOnlyStreams().isEmpty())) {
+                    if (player.getCurrentMetadata() == null
+                            || player.getCurrentMetadata().getMaybeQuality().isEmpty()) {
                         break;
                     }
 
@@ -1157,26 +1157,36 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
         if (qualityPopupMenu == null) {
             return;
         }
-        qualityPopupMenu.getMenu().removeGroup(POPUP_MENU_ID_QUALITY);
-
-        final List<VideoStream> availableStreams = Optional.ofNullable(player.getCurrentMetadata())
-                .flatMap(MediaItemTag::getMaybeQuality)
-                .map(MediaItemTag.Quality::getSortedVideoStreams)
-                .orElse(null);
-        if (availableStreams == null) {
-            return;
-        }
-
-        for (int i = 0; i < availableStreams.size(); i++) {
-            final VideoStream videoStream = availableStreams.get(i);
-            qualityPopupMenu.getMenu().add(POPUP_MENU_ID_QUALITY, i, Menu.NONE, MediaFormat
-                    .getNameById(videoStream.getFormatId()) + " " + videoStream.getResolution());
+        VideoQualityMenu.populate(qualityPopupMenu.getMenu(), POPUP_MENU_ID_QUALITY,
+                player.getCurrentMetadata(), SabrPlayback.isEnabled(context));
+        final var log = StreamInfoTag.logOf(player.getCurrentMetadata());
+        if (log != null && SabrPlayback.isEnabled(context)) {
+            if (this instanceof MainPlayerUi main) {
+                qualityPopupMenu.getMenu().add(Menu.NONE, Menu.NONE, Menu.NONE, R.string.sabr_lab)
+                        .setOnMenuItemClickListener(item -> {
+                            main.getParentActivity().ifPresent(activity ->
+                                    SabrLab.show(activity, player));
+                            return true;
+                        });
+            }
+            qualityPopupMenu.getMenu().add(Menu.NONE, Menu.NONE, Menu.NONE, R.string.sabr_copy_log)
+                    .setOnMenuItemClickListener(item -> {
+                        if (!player.exoPlayerIsNull()
+                                && log == StreamInfoTag.logOf(player.getCurrentMetadata())) {
+                            final var exo = player.getExoPlayer();
+                            log.snapshotPlayer(exo.getCurrentPosition(), exo.getPlaybackState(),
+                                    exo.getTotalBufferedDuration(), exo.getPlayWhenReady(),
+                                    exo.isPlaying(), exo.isLoading());
+                        }
+                        SabrPlayback.copyLog(context, log);
+                        return true;
+                    });
         }
         qualityPopupMenu.setOnMenuItemClickListener(this);
         qualityPopupMenu.setOnDismissListener(this);
 
         player.getSelectedVideoStream()
-                .ifPresent(s -> binding.qualityTextView.setText(s.getResolution()));
+                .ifPresent(s -> binding.qualityTextView.setText(qualityButton(s)));
     }
 
     private void buildAudioTrackMenu() {
@@ -1306,12 +1316,19 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
 
     protected abstract void onPlaybackSpeedClicked();
 
+    private static String qualityButton(final VideoStream stream) {
+        return stream.getDeliveryMethod() == DeliveryMethod.SABR
+                ? "SABR " + stream.getResolution() : stream.getResolution();
+    }
+
     private void onQualityClicked() {
+        // The player can replace the source without changing the video URL.
+        buildQualityMenu();
         qualityPopupMenu.show();
         isSomePopupMenuVisible = true;
 
         player.getSelectedVideoStream()
-                .map(s -> MediaFormat.getNameById(s.getFormatId()) + " " + s.getResolution())
+                .map(VideoQualityMenu::label)
                 .ifPresent(binding.qualityTextView::setText);
     }
 
@@ -1399,7 +1416,7 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
         }
         isSomePopupMenuVisible = false; //TODO check if this works
         player.getSelectedVideoStream()
-                .ifPresent(s -> binding.qualityTextView.setText(s.getResolution()));
+                .ifPresent(s -> binding.qualityTextView.setText(qualityButton(s)));
 
         if (player.isPlaying()) {
             hideControls(DEFAULT_CONTROLS_DURATION, 0);

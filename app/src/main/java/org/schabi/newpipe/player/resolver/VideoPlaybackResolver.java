@@ -1,5 +1,6 @@
 package org.schabi.newpipe.player.resolver;
 
+import org.schabi.newpipe.player.stream.StreamCatalog;
 import android.content.Context;
 import android.net.Uri;
 import android.util.Log;
@@ -13,10 +14,11 @@ import com.google.android.exoplayer2.source.MediaSource;
 import com.google.android.exoplayer2.source.MergingMediaSource;
 
 import org.schabi.newpipe.extractor.MediaFormat;
-import org.schabi.newpipe.extractor.stream.AudioStream;
+import org.schabi.newpipe.player.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
-import org.schabi.newpipe.extractor.stream.SubtitlesStream;
-import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.newpipe.player.stream.SubtitlesStream;
+import org.schabi.newpipe.player.stream.VideoStream;
+import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.helper.PlayerHelper;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
@@ -65,6 +67,11 @@ public class VideoPlaybackResolver implements PlaybackResolver {
     @Override
     @Nullable
     public MediaSource resolve(@NonNull final StreamInfo info) {
+        return resolve(info, null);
+    }
+
+    @Nullable
+    public MediaSource resolve(@NonNull final StreamInfo info, @Nullable final SabrLog denied) {
         final MediaSource liveSource = PlaybackResolver.maybeBuildLiveMediaSource(dataSource, info);
         if (liveSource != null) {
             streamSourceType = SourceType.LIVE_STREAM;
@@ -73,12 +80,22 @@ public class VideoPlaybackResolver implements PlaybackResolver {
 
         final List<MediaSource> mediaSources = new ArrayList<>();
 
+        final var web = denied != null ? SabrPlayback.Selection.direct(denied)
+                : SabrPlayback.resolve(context, info, audioTrack, qualityResolver, playbackQuality);
+        if (web.source != null) {
+            streamSourceType = SourceType.VIDEO_WITH_SEPARATED_AUDIO;
+            mediaSources.add(web.source);
+            return withSubtitles(info, mediaSources);
+        }
+
         // Create video stream source
+        final StreamCatalog direct = StreamCatalog.direct(info);
+        web.resolvingDirect(direct);
         final List<VideoStream> videoStreamsList = ListHelper.getSortedStreamVideosList(context,
-                getPlayableStreams(info.getVideoStreams(), info.getServiceId()),
-                getPlayableStreams(info.getVideoOnlyStreams(), info.getServiceId()), false, true);
+                getPlayableStreams(direct.getVideoStreams(), info.getServiceId()),
+                getPlayableStreams(direct.getVideoOnlyStreams(), info.getServiceId()), false, true);
         final List<AudioStream> audioStreamsList =
-                getFilteredAudioStreams(context, info.getAudioStreams());
+                getFilteredAudioStreams(context, direct.getAudioStreams());
 
         final int videoIndex;
         if (videoStreamsList.isEmpty()) {
@@ -93,7 +110,8 @@ public class VideoPlaybackResolver implements PlaybackResolver {
         final int audioIndex =
                 ListHelper.getAudioFormatIndex(context, audioStreamsList, audioTrack);
         final MediaItemTag tag =
-                StreamInfoTag.of(info, videoStreamsList, videoIndex, audioStreamsList, audioIndex);
+                StreamInfoTag.of(info, videoStreamsList, videoIndex, audioStreamsList,
+                        audioIndex, web.reason).withLog(web.log);
         @Nullable final VideoStream video = tag.getMaybeQuality()
                 .map(MediaItemTag.Quality::getSelectedVideoStream)
                 .orElse(null);
@@ -133,10 +151,13 @@ public class VideoPlaybackResolver implements PlaybackResolver {
             return null;
         }
 
-        // Below are auxiliary media sources
+        return withSubtitles(info, mediaSources);
+    }
+
+    private MediaSource withSubtitles(final StreamInfo info, final List<MediaSource> mediaSources) {
 
         // Create subtitle sources
-        final List<SubtitlesStream> subtitlesStreams = info.getSubtitles();
+        final List<SubtitlesStream> subtitlesStreams = StreamCatalog.direct(info).getSubtitles();
         if (subtitlesStreams != null) {
             // Torrent and non URL subtitles are not supported by ExoPlayer
             final List<SubtitlesStream> nonTorrentAndUrlStreams = getUrlAndNonTorrentStreams(

@@ -19,6 +19,7 @@ import io.reactivex.rxjava3.schedulers.Schedulers
 import java.time.Instant
 import org.schabi.newpipe.BuildConfig
 import org.schabi.newpipe.DownloaderImpl
+import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics.WebViewIntegrityConfig
 
 class PoTokenWebView private constructor(
     context: Context,
@@ -29,6 +30,8 @@ class PoTokenWebView private constructor(
     private val disposables = CompositeDisposable() // used only during initialization
     private val poTokenEmitters = mutableListOf<Pair<String, SingleEmitter<String>>>()
     private lateinit var expirationInstant: Instant
+    private val observedIntegrityConfig: WebViewIntegrityConfig
+    private var closed = false // accessed only on the main thread
 
     //region Initialization
     init {
@@ -40,6 +43,7 @@ class PoTokenWebView private constructor(
         }
         webViewSettings.userAgentString = USER_AGENT
         webViewSettings.blockNetworkLoads = true // the WebView does not need internet access
+        observedIntegrityConfig = WebViewIntegrityProbe.read(webViewSettings)
 
         // so that we can run async functions and get back the result
         webView.addJavascriptInterface(this, JS_INTERFACE)
@@ -52,12 +56,10 @@ class PoTokenWebView private constructor(
                     // indicates that there was a syntax error in the code, i.e. the WebView only
                     // supports a really old version of JS.
 
-                    val fmt = "\"${m.message()}\", source: ${m.sourceId()} (${m.lineNumber()})"
-                    val exception = BadWebViewException(fmt)
-                    Log.e(TAG, "This WebView implementation is broken: $fmt")
+                    val exception = BadWebViewException("Uncaught WebView script error")
+                    Log.e(TAG, "Uncaught WebView script error")
 
                     onInitializationErrorCloseAndCancel(exception)
-                    popAllPoTokenEmitters().forEach { (_, emitter) -> emitter.onError(exception) }
                 }
                 return super.onConsoleMessage(m)
             }
@@ -140,7 +142,7 @@ class PoTokenWebView private constructor(
     @JavascriptInterface
     fun onJsInitializationError(error: String) {
         if (BuildConfig.DEBUG) {
-            Log.e(TAG, "Initialization error from JavaScript: $error")
+            Log.e(TAG, "Initialization error from JavaScript")
         }
         onInitializationErrorCloseAndCancel(buildExceptionForJsError(error))
     }
@@ -152,14 +154,14 @@ class PoTokenWebView private constructor(
     @JavascriptInterface
     fun onRunBotguardResult(botguardResponse: String) {
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "botguardResponse: $botguardResponse")
+            Log.d(TAG, "BotGuard execution finished")
         }
         makeBotguardServiceRequest(
             "https://www.youtube.com/api/jnn/v1/GenerateIT",
             "[ \"$REQUEST_KEY\", \"$botguardResponse\" ]"
         ) { responseBody ->
             if (BuildConfig.DEBUG) {
-                Log.d(TAG, "GenerateIT response: $responseBody")
+                Log.d(TAG, "Integrity response received")
             }
             val (integrityToken, expirationTimeInSeconds) = parseIntegrityTokenData(responseBody)
 
@@ -181,9 +183,16 @@ class PoTokenWebView private constructor(
     //region Obtaining poTokens
     override fun generatePoToken(identifier: String): Single<String> = Single.create { emitter ->
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "generatePoToken() called with identifier $identifier")
+            Log.d(TAG, "generatePoToken() called")
         }
         runOnMainThread(emitter) {
+            if (emitter.isDisposed) {
+                return@runOnMainThread
+            }
+            if (closed) {
+                emitter.tryOnError(PoTokenException("WEB session closed"))
+                return@runOnMainThread
+            }
             addPoTokenEmitter(identifier, emitter)
             val u8Identifier = stringToU8(identifier)
             webView.evaluateJavascript(
@@ -211,9 +220,9 @@ class PoTokenWebView private constructor(
     @JavascriptInterface
     fun onObtainPoTokenError(identifier: String, error: String) {
         if (BuildConfig.DEBUG) {
-            Log.e(TAG, "obtainPoToken error from JavaScript: $error")
+            Log.e(TAG, "obtainPoToken error from JavaScript")
         }
-        popPoTokenEmitter(identifier)?.onError(buildExceptionForJsError(error))
+        popPoTokenEmitter(identifier)?.tryOnError(buildExceptionForJsError(error))
     }
 
     /**
@@ -223,17 +232,17 @@ class PoTokenWebView private constructor(
     @JavascriptInterface
     fun onObtainPoTokenResult(identifier: String, poTokenU8: String) {
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "Generated poToken (before decoding): identifier=$identifier poTokenU8=$poTokenU8")
+            Log.d(TAG, "Generated poToken bytes received")
         }
         val poToken = try {
             u8ToBase64(poTokenU8)
         } catch (t: Throwable) {
-            popPoTokenEmitter(identifier)?.onError(t)
+            popPoTokenEmitter(identifier)?.tryOnError(t)
             return
         }
 
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "Generated poToken: identifier=$identifier poToken=$poToken")
+            Log.d(TAG, "Generated poToken successfully")
         }
         popPoTokenEmitter(identifier)?.onSuccess(poToken)
     }
@@ -241,6 +250,10 @@ class PoTokenWebView private constructor(
     override fun isExpired(): Boolean {
         return Instant.now().isAfter(expirationInstant)
     }
+
+    override fun localExpiryEpochMs(): Long? = runCatching { expirationInstant.toEpochMilli() }.getOrNull()
+
+    override fun webViewIntegrityConfig(): WebViewIntegrityConfig = observedIntegrityConfig
     //endregion
 
     //region Handling multiple emitters
@@ -337,8 +350,8 @@ class PoTokenWebView private constructor(
      */
     private fun onInitializationErrorCloseAndCancel(error: Throwable) {
         runOnMainThread(generatorEmitter) {
-            close()
-            generatorEmitter.onError(error)
+            shutdown(error)
+            generatorEmitter.tryOnError(error)
         }
     }
 
@@ -347,7 +360,18 @@ class PoTokenWebView private constructor(
      */
     @MainThread
     override fun close() {
+        shutdown(PoTokenException("WEB session closed"))
+    }
+
+    // A fatal WebView callback and cache retirement may both request cleanup.
+    @MainThread
+    private fun shutdown(error: Throwable) {
+        if (closed) {
+            return
+        }
+        closed = true
         disposables.dispose()
+        popAllPoTokenEmitters().forEach { (_, emitter) -> emitter.tryOnError(error) }
 
         webView.clearHistory()
         // clears RAM cache and disk cache (globally for all WebViews)
@@ -389,7 +413,7 @@ class PoTokenWebView private constructor(
             runnable: Runnable
         ) {
             if (!Handler(Looper.getMainLooper()).post(runnable)) {
-                emitterIfPostFails.onError(PoTokenException("Could not run on main thread"))
+                emitterIfPostFails.tryOnError(PoTokenException("Could not run on main thread"))
             }
         }
     }

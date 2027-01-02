@@ -1,5 +1,6 @@
 package org.schabi.newpipe.player;
 
+import org.schabi.newpipe.player.stream.StreamCatalog;
 import static com.google.android.exoplayer2.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW;
 import static com.google.android.exoplayer2.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS;
 import static com.google.android.exoplayer2.PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED;
@@ -70,6 +71,7 @@ import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.DefaultRenderersFactory;
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.PlaybackException;
+import com.google.android.exoplayer2.upstream.HttpDataSource;
 import com.google.android.exoplayer2.PlaybackParameters;
 import com.google.android.exoplayer2.Player.PositionInfo;
 import com.google.android.exoplayer2.Timeline;
@@ -89,12 +91,15 @@ import org.schabi.newpipe.error.ErrorInfo;
 import org.schabi.newpipe.error.ErrorUtil;
 import org.schabi.newpipe.error.UserAction;
 import org.schabi.newpipe.extractor.Image;
-import org.schabi.newpipe.extractor.stream.AudioStream;
+import org.schabi.newpipe.player.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamType;
-import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.fragments.detail.VideoDetailFragment;
 import org.schabi.newpipe.local.history.HistoryRecordManager;
+import org.schabi.newpipe.player.datasource.sabr.SabrBatch;
+import org.schabi.newpipe.player.datasource.sabr.SabrDataSource;
+import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.event.PlayerEventListener;
 import org.schabi.newpipe.player.event.PlayerServiceEventListener;
 import org.schabi.newpipe.player.helper.AudioReactor;
@@ -103,6 +108,7 @@ import org.schabi.newpipe.player.helper.LoadController;
 import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.helper.PlayerHelper;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
+import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
 import org.schabi.newpipe.player.mediasession.MediaSessionPlayerUi;
 import org.schabi.newpipe.player.notification.NotificationPlayerUi;
 import org.schabi.newpipe.player.playback.MediaSourceManager;
@@ -111,6 +117,7 @@ import org.schabi.newpipe.player.playqueue.PlayQueue;
 import org.schabi.newpipe.player.playqueue.PlayQueueItem;
 import org.schabi.newpipe.player.playqueue.SinglePlayQueue;
 import org.schabi.newpipe.player.resolver.AudioPlaybackResolver;
+import org.schabi.newpipe.player.resolver.SabrPlayback;
 import org.schabi.newpipe.player.resolver.VideoPlaybackResolver;
 import org.schabi.newpipe.player.resolver.VideoPlaybackResolver.SourceType;
 import org.schabi.newpipe.player.ui.BackgroundPlayerUi;
@@ -194,6 +201,10 @@ public final class Player implements PlaybackListener, Listener {
 
     @Nullable
     private MediaSourceManager playQueueManager;
+    @Nullable private SabrBatch.Options appliedExperiment;
+    @Nullable private SabrLog experimentSource;
+    private final SabrPlayback.AudioTrials audioTrials = new SabrPlayback.AudioTrials();
+    private final SabrPlayback.Recovery sabrRecovery = new SabrPlayback.Recovery();
 
     @Nullable
     private PlayQueueItem currentItem;
@@ -465,6 +476,16 @@ public final class Player implements PlaybackListener, Listener {
             return;
         }
 
+        // A lab launch must begin at zero even if this item is already loaded or has history.
+        // Leave timestamp changes, enqueue actions and ordinary playback on their usual paths.
+        if (playerIntentType == PlayerIntentType.AllOthers && audioPlayerSelected()) {
+            final var trial = audioTrials.prepare(context, newQueue);
+            if (trial != null) {
+                initPlayback(trial, playWhenReady);
+                return;
+            }
+        }
+
         // branching parameters for below
         final boolean samePlayQueue = playQueue != null && playQueue.equalStreamsAndIndex(newQueue);
 
@@ -605,7 +626,7 @@ public final class Player implements PlaybackListener, Listener {
 
     private void initPlayback(@NonNull final PlayQueue queue,
                               final boolean playOnReady) {
-        destroyPlayer();
+        destroyPlayer(SabrBatch.CloseReason.PLAYER_REPLACED);
         initPlayer(playOnReady);
         final boolean playbackSkipSilence = getPrefs().getBoolean(getContext().getString(
                 R.string.playback_skip_silence_key), getPlaybackSkipSilence());
@@ -669,10 +690,13 @@ public final class Player implements PlaybackListener, Listener {
     //////////////////////////////////////////////////////////////////////////*/
     //region Destroy and recovery
 
-    private void destroyPlayer() {
+    private void destroyPlayer(final SabrBatch.CloseReason reason) {
         if (DEBUG) {
             Log.d(TAG, "destroyPlayer() called");
         }
+        SabrBatch.detach(reason);
+        appliedExperiment = null;
+        experimentSource = null;
         UIs.call(PlayerUi::destroyPlayer);
 
         if (!exoPlayerIsNull()) {
@@ -703,7 +727,7 @@ public final class Player implements PlaybackListener, Listener {
         setRecovery();
         stopActivityBinding();
 
-        destroyPlayer();
+        destroyPlayer(SabrBatch.CloseReason.PLAYER_RELEASED);
         unregisterBroadcastReceiver();
 
         databaseUpdateDisposable.clear();
@@ -1030,8 +1054,56 @@ public final class Player implements PlaybackListener, Listener {
             return;
         }
 
+        final SabrLog log = StreamInfoTag.logOf(currentMetadata);
+        syncExperiment(log);
+        if (log != null) {
+            if (log.sampleDue()) {
+                recordProgress(log);
+            }
+            if (simpleExoPlayer.isPlaying() && log.pauseDue(simpleExoPlayer.getCurrentPosition())) {
+                recordProgress(log);
+                pause();
+            }
+        }
         onUpdateProgress(Math.max((int) simpleExoPlayer.getCurrentPosition(), 0),
                 (int) simpleExoPlayer.getDuration(), simpleExoPlayer.getBufferedPercentage());
+    }
+
+    // Temporary overrides never write the user's normal playback preferences.
+    private void syncExperiment(@Nullable final SabrLog log) {
+        final SabrBatch.Options next = log == null || log.fallback() != 0 ? null : log.plan();
+        if (next == appliedExperiment && (next == null || experimentSource == log)) {
+            return;
+        }
+        final boolean restore = appliedExperiment != null
+                && appliedExperiment.speed != SabrBatch.Speed.PLAYER;
+        appliedExperiment = next;
+        experimentSource = next == null ? null : log;
+        if (next != null && next.speed != SabrBatch.Speed.PLAYER) {
+            simpleExoPlayer.setPlaybackParameters(
+                    new PlaybackParameters(next.speed.value, getPlaybackPitch()));
+        } else if (restore) {
+            simpleExoPlayer.setPlaybackParameters(retrievePlaybackParametersFromPrefs(this));
+        }
+        if (log != null && next != null) {
+            recordProgress(log);
+        }
+    }
+
+    private void recordProgress(final SabrLog log) {
+        final var audio = simpleExoPlayer.getAudioDecoderCounters();
+        final var video = simpleExoPlayer.getVideoDecoderCounters();
+        if (audio != null) {
+            audio.ensureUpdated();
+        }
+        if (video != null) {
+            video.ensureUpdated();
+        }
+        log.progress(simpleExoPlayer.getCurrentPosition(),
+                simpleExoPlayer.getTotalBufferedDuration(), simpleExoPlayer.isPlaying(),
+                simpleExoPlayer.isLoading(), simpleExoPlayer.getPlaybackParameters().speed,
+                audio == null ? -1 : audio.renderedOutputBufferCount,
+                video == null ? -1 : video.renderedOutputBufferCount);
     }
 
     private Disposable getProgressUpdateDisposable() {
@@ -1055,6 +1127,8 @@ public final class Player implements PlaybackListener, Listener {
     //region Playback states
     @Override
     public void onPlayWhenReadyChanged(final boolean playWhenReady, final int reason) {
+        recordPlayback(playWhenReady ? SabrLog.Event.PLAY_REQUESTED
+                : SabrLog.Event.PAUSE_REQUESTED, reason);
         if (DEBUG) {
             Log.d(TAG, "ExoPlayer - onPlayWhenReadyChanged() called with: "
                     + "playWhenReady = [" + playWhenReady + "], "
@@ -1067,7 +1141,30 @@ public final class Player implements PlaybackListener, Listener {
     }
 
     @Override
+    public void onIsPlayingChanged(final boolean isPlaying) {
+        recordPlayback(isPlaying ? SabrLog.Event.PLAYING : SabrLog.Event.NOT_PLAYING,
+                exoPlayerIsNull() ? -1 : simpleExoPlayer.getPlaybackState());
+    }
+
+    private void recordPlayback(final SabrLog.Event event, final int code) {
+        final SabrLog log = StreamInfoTag.logOf(currentMetadata);
+        if (log != null) {
+            if (log.enabled() && !exoPlayerIsNull() && (event == SabrLog.Event.PLAYER_ERROR
+                    || event == SabrLog.Event.BUFFERING || event == SabrLog.Event.PLAYING)) {
+                recordProgress(log);
+            }
+            log.player(event, exoPlayerIsNull() ? -1 : simpleExoPlayer.getCurrentPosition(), code);
+        }
+    }
+
+    @Override
     public void onPlaybackStateChanged(final int playbackState) {
+        recordPlayback(switch (playbackState) {
+            case com.google.android.exoplayer2.Player.STATE_BUFFERING -> SabrLog.Event.BUFFERING;
+            case com.google.android.exoplayer2.Player.STATE_READY -> SabrLog.Event.READY;
+            case com.google.android.exoplayer2.Player.STATE_ENDED -> SabrLog.Event.ENDED;
+            default -> SabrLog.Event.IDLE;
+        }, playbackState);
         if (DEBUG) {
             Log.d(TAG, "ExoPlayer - onPlaybackStateChanged() called with: "
                     + "playbackState = [" + playbackState + "]");
@@ -1133,6 +1230,8 @@ public final class Player implements PlaybackListener, Listener {
 
         currentItem = null;
         currentMetadata = null;
+        SabrBatch.detach(SabrBatch.CloseReason.QUEUE_BLOCKED);
+        syncExperiment(null);
         simpleExoPlayer.stop();
         isPrepared = false;
 
@@ -1391,6 +1490,9 @@ public final class Player implements PlaybackListener, Listener {
                     Optional.ofNullable(currentMetadata)
                             .flatMap(MediaItemTag::getMaybeAudioTrack).orElse(null);
             currentMetadata = tag;
+            SabrLog.activate(StreamInfoTag.logOf(tag));
+            syncExperiment(StreamInfoTag.logOf(tag));
+            recordPlayback(SabrLog.Event.ATTACHED, player.getPlaybackState());
 
             if (!currentMetadata.getErrors().isEmpty()) {
                 // new errors might have been added even if previousInfo == tag.getMaybeStreamInfo()
@@ -1437,6 +1539,10 @@ public final class Player implements PlaybackListener, Listener {
             Log.d(TAG, "ExoPlayer - playbackParameters(), speed = [" + playbackParameters.speed
                     + "], pitch = [" + playbackParameters.pitch + "]");
         }
+        final SabrLog log = StreamInfoTag.logOf(currentMetadata);
+        if (log != null && !exoPlayerIsNull()) {
+            log.speed(playbackParameters.speed, simpleExoPlayer.getCurrentPosition());
+        }
         UIs.call(playerUi -> playerUi.onPlaybackParametersChanged(playbackParameters));
     }
 
@@ -1468,6 +1574,10 @@ public final class Player implements PlaybackListener, Listener {
                     break;
                 }
             case DISCONTINUITY_REASON_SEEK:
+                final SabrLog log = StreamInfoTag.logOf(currentMetadata);
+                if (log != null && oldPosition.mediaItemIndex == newIndex) {
+                    log.seek(oldPosition.positionMs, newPosition.positionMs);
+                }
                 if (DEBUG) {
                     Log.d(TAG, "ExoPlayer - onSeekProcessed() called");
                 }
@@ -1489,6 +1599,7 @@ public final class Player implements PlaybackListener, Listener {
 
     @Override
     public void onRenderedFirstFrame() {
+        recordPlayback(SabrLog.Event.FIRST_FRAME, 0);
         UIs.call(PlayerUi::onRenderedFirstFrame);
     }
 
@@ -1553,12 +1664,35 @@ public final class Player implements PlaybackListener, Listener {
     @SuppressWarnings("SwitchIntDef")
     @Override
     public void onPlayerError(@NonNull final PlaybackException error) {
+        recordPlayback(SabrLog.Event.PLAYER_ERROR, error.errorCode);
+        Throwable cause = error.getCause();
+        for (int depth = 0; cause != null && depth < 8; depth++) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException http) {
+                recordPlayback(SabrLog.Event.PLAYER_HTTP, http.responseCode);
+                break;
+            }
+            cause = cause.getCause();
+        }
+        final var failure = SabrDataSource.ResponseFailure.find(error);
+        // Both tracks may report a terminal response while the direct source is loading.
+        if (failure != null && (failure.alreadyRecovered() || recoverSabrStartup(failure))) {
+            return;
+        }
         Log.e(TAG, "ExoPlayer - onPlayerError() called with:", error);
 
         saveStreamProgressState();
         boolean isCatchableException = false;
 
-        switch (error.errorCode) {
+        // A terminal SABR response must never enter the generic I/O reload branch.
+        final int handlingCode;
+        if (failure == null) {
+            handlingCode = error.errorCode;
+        } else if (failure instanceof SabrDataSource.ForbiddenException) {
+            handlingCode = ERROR_CODE_IO_BAD_HTTP_STATUS;
+        } else {
+            handlingCode = ERROR_CODE_PARSING_CONTAINER_MALFORMED;
+        }
+        switch (handlingCode) {
             case ERROR_CODE_BEHIND_LIVE_WINDOW:
                 isCatchableException = true;
                 simpleExoPlayer.seekToDefaultPosition();
@@ -1604,6 +1738,27 @@ public final class Player implements PlaybackListener, Listener {
         if (fragmentListener != null) {
             fragmentListener.onPlayerError(error, isCatchableException);
         }
+    }
+
+    private boolean recoverSabrStartup(final SabrDataSource.ResponseFailure failure) {
+        if (exoPlayerIsNull() || playQueue == null
+                || playQueue.getIndex() != simpleExoPlayer.getCurrentMediaItemIndex()) {
+            return false;
+        }
+        final PlayQueueItem item = playQueue.getItem();
+        if (item == null || item != currentItem) {
+            return false;
+        }
+        final var tag = MediaItemTag.from(simpleExoPlayer.getCurrentMediaItem())
+                .orElse(currentMetadata);
+        final long position = Math.max(0L, simpleExoPlayer.getContentPosition());
+        if (!sabrRecovery.claim(item, tag, failure, position)) {
+            return false;
+        }
+        // Duration can still be unknown on the first open. Preserve the resume point.
+        playQueue.setRecovery(playQueue.getIndex(), position);
+        reloadPlayQueueManager();
+        return true;
     }
 
     private void createErrorNotification(@NonNull final PlaybackException error) {
@@ -1862,12 +2017,24 @@ public final class Player implements PlaybackListener, Listener {
     //////////////////////////////////////////////////////////////////////////*/
     //region StreamInfo history: views and progress
 
+    private boolean isAudioTrial() {
+        final SabrLog log = StreamInfoTag.logOf(currentMetadata);
+        return log != null && log.isAudioTrial();
+    }
+
     private void registerStreamViewed() {
+        if (isAudioTrial()) {
+            return;
+        }
         getCurrentStreamInfo().ifPresent(info -> databaseUpdateDisposable
                 .add(recordManager.onViewed(info).onErrorComplete().subscribe()));
     }
 
     private void saveStreamProgressState(final long progressMillis) {
+        // Keep the user's existing resume point across every trial, including player errors.
+        if (isAudioTrial()) {
+            return;
+        }
         getCurrentStreamInfo().ifPresent(info -> {
             if (!prefs.getBoolean(context.getString(R.string.enable_watch_history_key), true)) {
                 return;
@@ -1982,7 +2149,7 @@ public final class Player implements PlaybackListener, Listener {
     //region Play queue, segments and streams
 
     private void maybeAutoQueueNextStream(@NonNull final StreamInfo info) {
-        if (playQueue == null || playQueue.getIndex() != playQueue.size() - 1
+        if (isAudioTrial() || playQueue == null || playQueue.getIndex() != playQueue.size() - 1
                 || getRepeatMode() != REPEAT_MODE_OFF
                 || !PlayerHelper.isAutoQueueEnabled(context)) {
             return;
@@ -2022,8 +2189,11 @@ public final class Player implements PlaybackListener, Listener {
     @Override // own playback listener
     @Nullable
     public MediaSource sourceOf(final PlayQueueItem item, final StreamInfo info) {
+        final SabrLog denied = sabrRecovery.forItem(item);
         if (audioPlayerSelected()) {
-            return audioResolver.resolve(info);
+            final var source = audioResolver.resolve(info, denied);
+            audioTrials.bind(item, source);
+            return source;
         }
 
         if (isAudioOnly && videoResolver.getStreamSourceType().orElse(
@@ -2032,7 +2202,7 @@ public final class Player implements PlaybackListener, Listener {
             // If the current info has only video streams with audio and if the stream is played as
             // audio, we need to use the audio resolver, otherwise the video stream will be played
             // in background.
-            return audioResolver.resolve(info);
+            return audioResolver.resolve(info, denied);
         }
 
         // Even if the stream is played in background, we need to use the video resolver if the
@@ -2042,7 +2212,7 @@ public final class Player implements PlaybackListener, Listener {
         // Note that the video is not fetched when the app is in background because the video
         // renderer is fully disabled (see useVideoAndSubtitles method), except for HLS streams
         // (see https://github.com/google/ExoPlayer/issues/9282).
-        return videoResolver.resolve(info);
+        return videoResolver.resolve(info, denied);
     }
 
     public void disablePreloadingOfCurrentTrack() {
@@ -2309,7 +2479,7 @@ public final class Player implements PlaybackListener, Listener {
         // because the stream source will be probably the same as the current played
         if (sourceType == SourceType.VIDEO_WITH_SEPARATED_AUDIO
                 || (sourceType == SourceType.VIDEO_WITH_AUDIO_OR_AUDIO_ONLY
-                && isNullOrEmpty(streamInfo.getAudioStreams()))) {
+                && isNullOrEmpty(StreamCatalog.direct(streamInfo).getAudioStreams()))) {
             // It's not needed to reload the play queue manager only if the content's stream type
             // is a video stream, a live stream or an ended live stream
             return !StreamTypeUtil.isVideo(streamType);

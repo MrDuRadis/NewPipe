@@ -1,5 +1,6 @@
 package org.schabi.newpipe.player.resolver;
 
+import org.schabi.newpipe.player.stream.StreamCatalog;
 import static org.schabi.newpipe.util.ListHelper.getFilteredAudioStreams;
 import static org.schabi.newpipe.util.ListHelper.getPlayableStreams;
 
@@ -11,10 +12,11 @@ import androidx.annotation.Nullable;
 
 import com.google.android.exoplayer2.source.MediaSource;
 
-import org.schabi.newpipe.extractor.stream.AudioStream;
-import org.schabi.newpipe.extractor.stream.Stream;
+import org.schabi.newpipe.player.stream.AudioStream;
+import org.schabi.newpipe.player.stream.Stream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
-import org.schabi.newpipe.extractor.stream.VideoStream;
+import org.schabi.newpipe.player.stream.VideoStream;
+import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
 import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
@@ -48,13 +50,26 @@ public class AudioPlaybackResolver implements PlaybackResolver {
     @Override
     @Nullable
     public MediaSource resolve(@NonNull final StreamInfo info) {
+        return resolve(info, null);
+    }
+
+    @Nullable
+    public MediaSource resolve(@NonNull final StreamInfo info, @Nullable final SabrLog denied) {
         final MediaSource liveSource = PlaybackResolver.maybeBuildLiveMediaSource(dataSource, info);
         if (liveSource != null) {
             return liveSource;
         }
 
+        final var web = denied != null ? SabrPlayback.Selection.direct(denied)
+                : SabrPlayback.resolve(context, info, audioTrack, null, null);
+        if (web.source != null) {
+            return web.source;
+        }
+
+        final StreamCatalog direct = StreamCatalog.direct(info);
+        web.resolvingDirect(direct);
         final List<AudioStream> audioStreams =
-                getFilteredAudioStreams(context, info.getAudioStreams());
+                getFilteredAudioStreams(context, direct.getAudioStreams());
         final Stream stream;
         final MediaItemTag tag;
 
@@ -62,14 +77,14 @@ public class AudioPlaybackResolver implements PlaybackResolver {
             final int audioIndex =
                     ListHelper.getAudioFormatIndex(context, audioStreams, audioTrack);
             stream = getStreamForIndex(audioIndex, audioStreams);
-            tag = StreamInfoTag.of(info, audioStreams, audioIndex);
+            tag = StreamInfoTag.of(info, audioStreams, audioIndex).withLog(web.log);
         } else {
             final List<VideoStream> videoStreams =
-                    getPlayableStreams(info.getVideoStreams(), info.getServiceId());
+                    getPlayableStreams(direct.getVideoStreams(), info.getServiceId());
             if (!videoStreams.isEmpty()) {
                 final int index = ListHelper.getDefaultResolutionIndex(context, videoStreams);
                 stream = getStreamForIndex(index, videoStreams);
-                tag = StreamInfoTag.of(info);
+                tag = StreamInfoTag.of(info).withLog(web.log);
             } else {
                 return null;
             }

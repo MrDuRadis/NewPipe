@@ -3,6 +3,38 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:title="@string/settings_category_video_audio_title">
 
+    <SwitchPreferenceCompat
+        android:defaultValue="false"
+        android:key="@string/web_sabr_key"
+        android:summary="@string/web_sabr_summary"
+        android:title="@string/web_sabr_title"
+        app:singleLineTitle="false"
+        app:iconSpaceReserved="false" />
+
+    <Preference
+        android:dependency="@string/web_sabr_key"
+        android:key="@string/sabr_lab_key"
+        android:persistent="false"
+        android:summary="@string/sabr_lab_summary"
+        android:title="@string/sabr_lab"
+        app:iconSpaceReserved="false" />
+
+    <Preference
+        android:dependency="@string/web_sabr_key"
+        android:key="@string/sabr_save_key"
+        android:persistent="false"
+        android:summary="@string/sabr_save_summary"
+        android:title="@string/sabr_save"
+        app:iconSpaceReserved="false" />
+
+    <Preference
+        android:dependency="@string/web_sabr_key"
+        android:key="@string/sabr_copy_log_key"
+        android:persistent="false"
+        android:summary="@string/sabr_log_summary"
+        android:title="@string/sabr_copy_log"
+        app:iconSpaceReserved="false" />
+
     <ListPreference
         android:defaultValue="@string/default_resolution_value"
         android:entries="@array/resolution_list_description"

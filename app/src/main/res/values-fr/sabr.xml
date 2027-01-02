@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_sabr_title">Tester YouTube WEB SABR</string>
+    <string name="web_sabr_summary">Privilégier WEB SABR pour les vidéos compatibles et la lecture en arrière-plan. Rouvrez la vidéo après ce changement. Les téléchargements utilisent les URL classiques.</string>
+    <string name="sabr_no_session">SABR · Session WEB indisponible</string>
+    <string name="sabr_web_no_provider">SABR · Fournisseur WEB absent</string>
+    <string name="sabr_web_provider_unavailable">SABR · Fournisseur WEB indisponible</string>
+    <string name="sabr_web_provider_error">SABR · Erreur du fournisseur WEB</string>
+    <string name="sabr_web_incomplete_tokens">SABR · Jetons WEB incomplets</string>
+    <string name="sabr_web_request_failed">SABR · Échec de la requête WEB</string>
+    <string name="sabr_web_http_error">SABR · Erreur HTTP du lecteur WEB</string>
+    <string name="sabr_web_missing_status">SABR · Statut WEB absent</string>
+    <string name="sabr_web_unknown_status">SABR · Statut WEB inconnu</string>
+    <string name="sabr_web_login_required">SABR · Connexion WEB requise</string>
+    <string name="sabr_web_login_required_verification">SABR · Vérification WEB requise</string>
+    <string name="sabr_web_content_check_required">SABR · Vérification du contenu requise</string>
+    <string name="sabr_web_age_check_required">SABR · Vérification de l’âge requise</string>
+    <string name="sabr_web_live_stream_offline">SABR · Direct hors ligne</string>
+    <string name="sabr_web_unplayable">SABR · Lecture WEB indisponible</string>
+    <string name="sabr_web_unplayable_client">SABR · Client WEB non pris en charge</string>
+    <string name="sabr_web_unplayable_region">SABR · Restriction géographique WEB</string>
+    <string name="sabr_web_unplayable_try_later">SABR · WEB indisponible pour le moment</string>
+    <string name="sabr_web_player_error">SABR · Erreur du lecteur WEB</string>
+    <string name="sabr_web_wrong_video">SABR · Vidéo WEB différente</string>
+    <string name="sabr_web_no_endpoint">SABR · URL SABR absente</string>
+    <string name="sabr_web_no_config">SABR · Configuration WEB absente</string>
+    <string name="sabr_web_no_formats">SABR · Formats WEB absents</string>
+    <string name="sabr_web_url_preparation_failed">SABR · Préparation de l’URL WEB impossible</string>
+    <string name="sabr_web_invalid_endpoint">SABR · URL SABR invalide</string>
+    <string name="sabr_web_no_audio">SABR · Aucune piste audio WEB</string>
+    <string name="sabr_web_format_error">SABR · Pistes WEB illisibles</string>
+    <string name="sabr_web_available">SABR · Échec de la sélection WEB</string>
+    <string name="sabr_web_not_requested">SABR · Session WEB non demandée</string>
+    <string name="sabr_no_audio">SABR · Audio M4A incompatible</string>
+    <string name="sabr_language">SABR · Piste audio indisponible</string>
+    <string name="sabr_no_video">SABR · Aucune vidéo AVC compatible</string>
+    <string name="sabr_video_filtered">SABR · Vidéo filtrée</string>
+    <string name="sabr_resolution">SABR · Qualité indisponible</string>
+    <string name="sabr_expired">SABR · Session WEB expirée</string>
+    <string name="sabr_invalid">SABR · Session WEB invalide</string>
+    <string name="sabr_not_vod">SABR · Vidéo à la demande uniquement</string>
+    <string name="sabr_reopen">SABR · Rouvrir la vidéo</string>
+    <string name="sabr_copy_log">Copier le journal SABR</string>
+    <string name="sabr_log_empty">Activez WEB SABR et rouvrez une vidéo.</string>
+    <string name="sabr_web_no_player_context">SABR · Version du lecteur WEB absente</string>
+    <string name="sabr_media_denied">SABR · HTTP 403 · Lecture directe</string>
+    <string name="sabr_attestation_required">YouTube exige une attestation du flux. Cette session SABR ne peut pas continuer. Vous pouvez ouvrir la vidéo dans YouTube ou dans votre navigateur.</string>
+    <string name="sabr_pending_without_media">Le serveur SABR ne fournit plus de média alors que la vérification du flux est toujours en attente. Cette session ne peut pas continuer. Vous pouvez ouvrir la vidéo dans YouTube ou dans votre navigateur.</string>
+    <string name="sabr_lab">Labo SABR</string>
+    <string name="sabr_lab_summary">Regroupez 20 essais. Réglez la vitesse, les pauses et la fréquence des relevés. Copiez le comparatif ici.</string>
+    <string name="sabr_count">%1$d essais sur %2$d • %3$d anciens essais écartés</string>
+    <string name="sabr_audio_rate">Audio C · durée et vitesse mesurée</string>
+    <string name="sabr_audio_half">Lire B ou C à 0,5× pour cet essai</string>
+    <string name="sabr_audio_elapsed">Audio B · durée de session (90 s)</string>
+    <string name="sabr_audio_probe">Audio A · témoin b74 (90 s)</string>
+    <string name="sabr_audio_cancel">Annuler l’essai audio en attente</string>
+    <string name="sabr_audio_armed">Prêt. Choisissez Arrière-plan sur une vidéo. Cet essai démarre à zéro.</string>
+    <string name="sabr_audio_help">B envoie la durée de session. C ajoute la vitesse mesurée. A reprend b74 à 1×. Pour chaque essai, faites un appui long sur la même vidéo de la liste et choisissez Arrière-plan. Le test démarre à zéro et préserve la progression enregistrée. Copiez le comparatif avant de fermer l’appli. Arrêtez les essais en cas de refus. Les réglages généraux de collecte s’appliquent après l’essai audio actif. Attendez le démarrage de la lecture.</string>
+    <string name="sabr_collect">Enregistrer la source active et les suivantes</string>
+    <string name="sabr_speed">Vitesse temporaire des essais</string>
+    <string name="sabr_pause30">Pause à 30 s</string>
+    <string name="sabr_pause90">Pause à 90 s</string>
+    <string name="sabr_dense">Relevés toutes les secondes au lieu de 5 s</string>
+    <string name="sabr_lab_help">Appliquez avant d’ouvrir la vidéo pour un essai complet. Relancez manuellement après une pause. Chaque nouvelle source compte pour un essai. Les 20 derniers restent en mémoire. Enregistrez le lot dans Vidéo et audio avant de fermer l’appli ou de désactiver SABR.</string>
+    <string name="sabr_apply">Appliquer</string>
+    <string name="sabr_mark">Marquer cet instant</string>
+    <string name="sabr_marked">Repère ajouté</string>
+    <string name="sabr_copy_batch">Copier le comparatif</string>
+    <string name="sabr_clear_batch">Effacer le lot</string>
+    <string name="sabr_clear_confirm">Arrêter la collecte et effacer tous les essais en mémoire ?</string>
+    <string name="sabr_save">Enregistrer le lot SABR (.txt)</string>
+    <string name="sabr_save_summary">Exporter les essais détaillés dans un seul fichier. Aucun envoi automatique.</string>
+    <string name="sabr_saved">Lot SABR enregistré</string>
+    <string name="sabr_save_error">Échec de l’enregistrement du lot SABR. Vérifiez la destination.</string>
+    <string name="sabr_batch_empty">Activez la collecte dans Labo SABR et ouvrez une vidéo.</string>
+    <string name="sabr_log_summary">Copiez le dernier journal sans identifiant vidéo, lien ni jeton. Désactiver SABR efface le journal et le lot.</string>
+    <string-array name="sabr_speeds">
+        <item>Vitesse du lecteur</item>
+        <item>0,75×</item>
+        <item>1×</item>
+        <item>1,25×</item>
+        <item>0,5×</item>
+    </string-array>
+</resources>
