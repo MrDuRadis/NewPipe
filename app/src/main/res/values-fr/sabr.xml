@@ -53,8 +53,8 @@
     <string name="sabr_audio_elapsed">Audio B · durée de session (90 s)</string>
     <string name="sabr_audio_probe">Audio A · témoin b74 (90 s)</string>
     <string name="sabr_audio_cancel">Annuler l’essai audio en attente</string>
-    <string name="sabr_audio_armed">Prêt. Choisissez Arrière-plan sur une vidéo et démarrez à zéro.</string>
-    <string name="sabr_audio_help">B envoie la durée de session. C ajoute la vitesse mesurée. A reprend b74 à 1×. Choisissez un essai, puis faites un appui long sur la vidéo et démarrez en arrière-plan à zéro. À la pause ou à l’erreur, copiez le comparatif ici. Arrêtez les essais en cas de refus.</string>
+    <string name="sabr_audio_armed">Prêt. Choisissez Arrière-plan sur une vidéo. Cet essai démarre à zéro.</string>
+    <string name="sabr_audio_help">B envoie la durée de session. C ajoute la vitesse mesurée. A reprend b74 à 1×. Pour chaque essai, faites un appui long sur la même vidéo de la liste et choisissez Arrière-plan. Le test démarre à zéro et préserve la progression enregistrée. Copiez le comparatif avant de fermer l’appli. Arrêtez les essais en cas de refus.</string>
     <string name="sabr_collect">Enregistrer la source active et les suivantes</string>
     <string name="sabr_speed">Vitesse temporaire des essais</string>
     <string name="sabr_pause30">Pause à 30 s</string>

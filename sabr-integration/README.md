@@ -87,6 +87,33 @@ service would have returned during ordinary audio-only playback.
    The probe runs in memory and pauses through the existing progress loop.
    A late or absent sample can miss the three-second pause window.
 
+### Detecting restored positions and comparing items
+
+The b80a1 C report had one trial. Its first player sample and final error
+were both at 69,845 ms. It never entered PLAYING. The declared duration was
+25,065,895 ms, while b78a1 declared 44,124,996 ms. No selected range was
+committed on b80a1. The local NO_PROGRESS decision and one measured-rate
+request do not establish the effect of field 35. A pre-playback reopen at
+a saved position can produce these counters without a player seek event.
+The original compact report cannot identify which resume path ran.
+
+* For an armed trial, launch one YouTube VOD from the list with Background.
+  The player creates a separate queue before checking for an existing player
+  or a history position. Trial playback does not update watched progress.
+  Timestamp actions, enqueue operations and ordinary sessions keep their
+  usual queue selection. No automatic replay is introduced.
+* Check `audioStart`. A clean run has one open at zero, no nonzero open,
+  one initial request and a PLAYING event near zero. Compare `continuations`
+  with `timedCalls` for B and C, and with `rateMatches` for C.
+* Exclude `INVALID_RESUME`, `INVALID_REOPEN`, `INVALID_START_OR_TRACKS`
+  and `NO_PLAYBACK` from timing comparisons. The UMP outcome and local
+  decision remain visible. Explicit refusal still takes priority.
+* Keep the same video for all trials. In the same app process, the batch
+  compares the anonymous video keys of consecutive audio trials. Expect
+  `videoVsPreviousAudio=SAME`. If the b78 item is unavailable, first record
+  B at 1× as a new control, then B at 0.5× and C at 1× on that same item.
+  Stop on refusal. The app keeps the batch in memory until cleared or closed.
+
 ### Separating elapsed time, media position and playback rate
 
 On b78a1 at 1×, calls 2 through 10 carried the elapsed time. The first

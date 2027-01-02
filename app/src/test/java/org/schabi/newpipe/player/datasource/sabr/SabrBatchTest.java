@@ -232,6 +232,69 @@ public final class SabrBatchTest {
     }
 
     @Test
+    public void b80ResumeBeforePlayingIsInvalidEvenWithNoPlayerSeek() {
+        final var log = new SabrLog(null, true);
+        SabrBatch.armAudio(SabrBatch.AudioMode.C_RATE, false);
+        log.track(true, SabrLog.Event.OPEN, 0, 0);
+        log.request(true, 0, 140, 0, 0, 0, 0, null, null);
+        SabrLog.activate(log);
+        log.progress(69845, 0, false, true, 1, -1, -1);
+        assertEquals(SabrWire.Timing.OMIT, log.audioTiming(4864));
+        log.request(true, 1, 140, 0, 0, 0, 0, null, null);
+        log.track(true, SabrLog.Event.OPEN, 69845, 0);
+        for (int i = 0; i < 3; i++) {
+            log.request(true, i, 140, 69845, 0, 69845, 0, null, null);
+        }
+        log.player(SabrLog.Event.PLAYER_ERROR, 69845, 2000);
+        SabrLog.activate(null);
+        final String report = SabrBatch.export(false);
+        assertTrue(report.contains("result=INVALID_RESUME startMs=-1 moved=false"));
+        assertTrue(report.contains("audioStart opens=2 firstOpenMs=0 lastOpenMs=69845"));
+        assertTrue(report.contains("firstNonzeroOpenMs=69845 firstRequestMs=0 firstPosMs=69845"));
+        assertTrue(report.contains("initialCalls=2 continuations=3"));
+        assertTrue(report.contains("firstPlayerError"));
+        assertFalse(log.pauseDue(90000));
+    }
+
+    @Test
+    public void detectsReopenAndKeepsRefusalsVisibleOnAnInvalidTrial() {
+        final var log = new SabrLog(null, true);
+        log.configure(SabrBatch.AUDIO_CLOCK);
+        log.track(true, SabrLog.Event.OPEN, 0, 0);
+        log.player(SabrLog.Event.PLAYING, 0, 3);
+        log.track(true, SabrLog.Event.OPEN, 0, 0);
+        assertTrue(log.summary().contains("result=INVALID_REOPEN"));
+        assertFalse(log.audioClockActive());
+        assertFalse(log.pauseDue(90000));
+        final int call = log.request(true, 0, 140, 0, 0, 0, 0, null, null);
+        log.protection(true, call, SabrWire.ProtectionStatus.REQUIRED);
+        assertTrue(log.summary().contains("result=ATTESTATION_REQUIRED"));
+    }
+
+    @Test
+    public void comparesOnlyArmedAudioItemsAndNeverExportsTheirOriginalIds() {
+        for (final String id : new String[]{"private-a", "private-a", "private-b", null}) {
+            SabrBatch.armAudio(true);
+            final var log = new SabrLog(null, true, id);
+            SabrLog.activate(log);
+            assertTrue(log.isAudioTrial());
+            log.player(SabrLog.Event.PLAYER_ERROR, 0, 2000);
+        }
+        final String report = SabrBatch.export(false);
+        assertTrue(report.contains("trials=4"));
+        assertTrue(report.contains("result=NO_PLAYBACK"));
+        assertTrue(report.contains("videoVsPreviousAudio=SAME"));
+        assertTrue(report.contains("videoVsPreviousAudio=DIFFERENT"));
+        assertTrue(report.contains("videoVsPreviousAudio=UNKNOWN"));
+        assertFalse(report.contains("private-"));
+        SabrLog.activate(null);
+        assertTrue(SabrBatch.export(true).contains("videoVsPreviousAudio=UNKNOWN"));
+        final var other = new SabrLog(null, true);
+        SabrLog.activate(other);
+        assertFalse(other.isAudioTrial());
+    }
+
+    @Test
     public void retainsTwentyTrialsAndReportsEveryEviction() {
         SabrBatch.configure(NORMAL);
         for (int i = 0; i < 22; i++) {

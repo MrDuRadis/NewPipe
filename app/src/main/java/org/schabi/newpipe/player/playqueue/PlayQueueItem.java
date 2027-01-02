@@ -124,6 +124,13 @@ public class PlayQueueItem implements Serializable {
         return streamType;
     }
 
+    /** Copy stream metadata without sharing mutable playback and recovery state. */
+    @NonNull
+    public PlayQueueItem copyWithoutRecovery() {
+        return new PlayQueueItem(title, url, serviceId, duration, thumbnails, uploader,
+                uploaderUrl, streamType);
+    }
+
     public long getRecoveryPosition() {
         return recoveryPosition;
     }

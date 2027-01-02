@@ -355,6 +355,50 @@ public final class SabrLateAudioTest {
     }
 
     @Test
+    public void b80ReopeningAtTheResumePointBeforePlayingIsNotATimingResult() throws IOException {
+        // One possible b80 sequence. The brief report did not include OPEN events.
+        final byte[] wait = bytes(57, 11, 8, 5, 16, 4, 26, 1, 77, 32, 1, 40, 2,
+                35, 4, 32, 1, 58, 0);
+        final var script = new Script(wait, initial(8), wait,
+                join(policy(50), initial(8)), policy(51));
+        final var log = new SabrLog(null, true);
+        final var template = source(script);
+        template.attachLog(log);
+        final var loader = template.forPlayback(120000, null, new SabrAttestationState(),
+                () -> 69845);
+        try {
+            SabrBatch.armAudio(SabrBatch.AudioMode.C_RATE, false);
+            loader.open(spec());
+            SabrLog.activate(log);
+            log.speed(1f, 0);
+            assertEquals(1, loader.read(new byte[8], 0, 8));
+            loader.close();
+            log.progress(69845, 0, false, true, 1, -1, -1);
+            loader.open(spec().subrange(69845));
+            final var error = assertThrows(SabrDataSource.ProtectionFailure.class,
+                    () -> drain(loader));
+            assertFalse(error.isAttestationRequired());
+            log.player(SabrLog.Event.PLAYER_ERROR, 69845, 2000);
+            SabrLog.activate(null);
+            final String result = SabrBatch.export(false);
+            assertEquals(5, script.requests.size());
+            assertTrue(result.contains("result=INVALID_RESUME startMs=-1 moved=false"));
+            assertTrue(result.contains("opens=2 firstOpenMs=0 lastOpenMs=69845"));
+            assertTrue(result.contains("initialCalls=2 continuations=3"));
+            assertTrue(result.contains("lastMediaEndMs=-1 lastMediaCall=0"));
+            assertTrue(result.contains("lastUmp=PROTECTION_PENDING_NO_COMPLETE_MEDIA"));
+            assertTrue(result.contains("lastPolicyDecision=NO_PROGRESS"));
+            assertTrue(result.contains("timedCalls=1 firstTimedCall=2"));
+            assertTrue(result.contains("rateMatches=1 firstRateCall=2"));
+            assertTrue(result.contains("firstPendingCall=4"));
+            assertFalse(result.contains("result=PENDING_NO_MEDIA"));
+        } finally {
+            loader.close();
+            SabrLog.reset();
+        }
+    }
+
+    @Test
     public void clockCannotCauseAnotherRequestAfterRefusal() throws IOException {
         final var log = new SabrLog(null, true);
         log.configure(SabrBatch.AUDIO_CLOCK);

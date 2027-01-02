@@ -58,8 +58,8 @@
     <string name="sabr_audio_elapsed">Audio B · elapsed session time (90 s)</string>
     <string name="sabr_audio_probe">Audio A · b74 baseline (90 s)</string>
     <string name="sabr_audio_cancel">Cancel the pending audio test</string>
-    <string name="sabr_audio_armed">Ready. Choose Background on a video and start at zero.</string>
-    <string name="sabr_audio_help">B sends elapsed session time. C also sends the measured speed. A repeats b74 at 1×. Choose a trial, long-press a result and start background playback at zero. Copy the comparison here after the pause or error. Stop on refusal.</string>
+    <string name="sabr_audio_armed">Ready. Choose Background on a single video. This trial starts at zero.</string>
+    <string name="sabr_audio_help">Choose B for elapsed time or C to add measured speed. A repeats b74 at 1×. Long-press the same video in the list and choose Background for each trial. The trial starts at zero and preserves saved progress. Copy the comparison before closing the app. Stop on refusal.</string>
     <string name="sabr_collect">Record the active and following sources</string>
     <string name="sabr_speed">Temporary speed during tests</string>
     <string name="sabr_pause30">Pause once at 30 s</string>

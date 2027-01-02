@@ -4,6 +4,7 @@ package org.schabi.newpipe.player.resolver;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -54,6 +55,7 @@ import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
 import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
 import org.schabi.newpipe.player.playqueue.PlayQueueItem;
+import org.schabi.newpipe.player.playqueue.SinglePlayQueue;
 import org.schabi.newpipe.player.stream.StreamCatalog;
 import org.schabi.newpipe.player.stream.VideoStream;
 import org.schabi.newpipe.player.ui.VideoQualityMenu;
@@ -221,6 +223,34 @@ public final class SabrResolverTest {
         }
         enable(false);
         assertEquals(0, SabrPlayback.resolve(context, missing, null, null, null).reason);
+    }
+
+    @Test
+    public void armedBackgroundTrialIgnoresRecoveryWithoutMutatingTheOriginalItem() {
+        SabrLog.reset();
+        try {
+            final var info = info("Ag==");
+            final var original = new SinglePlayQueue(info, 69845);
+            assertNull(SabrPlayback.audioTrialQueue(context, original));
+            SabrBatch.armAudio(SabrBatch.AudioMode.C_RATE, false);
+            final var trial = SabrPlayback.audioTrialQueue(context, original);
+            assertNotNull(trial);
+            assertNotSame(original, trial);
+            assertNotSame(original.getItem(), trial.getItem());
+            assertTrue(original.getItem().isSameItem(trial.getItem()));
+            assertEquals(69845, original.getItem().getRecoveryPosition());
+            assertEquals(PlayQueueItem.RECOVERY_UNSET, trial.getItem().getRecoveryPosition());
+            assertTrue(SabrBatch.audioArmed());
+            final var live = new StreamInfo(YouTube.getServiceId(), URL, URL,
+                    StreamType.LIVE_STREAM, "abcdefghijk", "Fixture", 0);
+            assertNull(SabrPlayback.audioTrialQueue(context, new SinglePlayQueue(live)));
+            original.append(List.of(new PlayQueueItem(info)));
+            assertNull(SabrPlayback.audioTrialQueue(context, original));
+            enable(false);
+            assertNull(SabrPlayback.audioTrialQueue(context, trial));
+        } finally {
+            SabrLog.reset();
+        }
     }
 
     @Test

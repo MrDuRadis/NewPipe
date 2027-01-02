@@ -475,6 +475,16 @@ public final class Player implements PlaybackListener, Listener {
             return;
         }
 
+        // A lab launch must begin at zero even if this item is already loaded or has history.
+        // Leave timestamp changes, enqueue actions and ordinary playback on their usual paths.
+        if (playerIntentType == PlayerIntentType.AllOthers && audioPlayerSelected()) {
+            final var trial = SabrPlayback.audioTrialQueue(context, newQueue);
+            if (trial != null) {
+                initPlayback(trial, playWhenReady);
+                return;
+            }
+        }
+
         // branching parameters for below
         final boolean samePlayQueue = playQueue != null && playQueue.equalStreamsAndIndex(newQueue);
 
@@ -2006,12 +2016,24 @@ public final class Player implements PlaybackListener, Listener {
     //////////////////////////////////////////////////////////////////////////*/
     //region StreamInfo history: views and progress
 
+    private boolean isAudioTrial() {
+        final SabrLog log = StreamInfoTag.logOf(currentMetadata);
+        return log != null && log.isAudioTrial();
+    }
+
     private void registerStreamViewed() {
+        if (isAudioTrial()) {
+            return;
+        }
         getCurrentStreamInfo().ifPresent(info -> databaseUpdateDisposable
                 .add(recordManager.onViewed(info).onErrorComplete().subscribe()));
     }
 
     private void saveStreamProgressState(final long progressMillis) {
+        // Keep the user's existing resume point across every trial, including player errors.
+        if (isAudioTrial()) {
+            return;
+        }
         getCurrentStreamInfo().ifPresent(info -> {
             if (!prefs.getBoolean(context.getString(R.string.enable_watch_history_key), true)) {
                 return;

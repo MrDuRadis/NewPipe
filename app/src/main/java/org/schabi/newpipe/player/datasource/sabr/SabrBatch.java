@@ -67,11 +67,13 @@ public final class SabrBatch {
     // Freeze plain text on transition. No references to players, contexts or media.
     private static final class Trial {
         private final String sessionKey;
+        @Nullable private final String audioKey;
         private final String full;
         private final String summary;
 
         Trial(final SabrLog log) {
             sessionKey = log.sessionKey;
+            audioKey = log.audioTrialKey();
             full = log.snapshot();
             summary = log.summary();
         }
@@ -174,6 +176,19 @@ public final class SabrBatch {
         attached = null;
     }
 
+    private static void compareAudio(final StringBuilder out, @Nullable final String previous,
+                                     @Nullable final String current) {
+        if (previous != null && current != null) {
+            out.append("videoVsPreviousAudio=");
+            if ("unknown".equals(previous) || "unknown".equals(current)) {
+                out.append("UNKNOWN");
+            } else {
+                out.append(previous.equals(current) ? "SAME" : "DIFFERENT");
+            }
+            out.append('\n');
+        }
+    }
+
     public static synchronized String export(final boolean detailed) {
         if (size() == 0) {
             return "";
@@ -181,14 +196,20 @@ public final class SabrBatch {
         final StringBuilder out = new StringBuilder("trials=").append(size())
                 .append(" evicted=").append(evicted).append(" detail=").append(detailed);
         int sequence = evicted;
+        String previousAudio = null;
         for (final Trial trial : HISTORY) {
             sequence++;
-            out.append("\n\n--- trial=").append(sequence).append(" closed ---\n")
-                    .append(detailed ? trial.full : trial.summary);
+            out.append("\n\n--- trial=").append(sequence).append(" closed ---\n");
+            compareAudio(out, previousAudio, trial.audioKey);
+            if (trial.audioKey != null) {
+                previousAudio = trial.audioKey;
+            }
+            out.append(detailed ? trial.full : trial.summary);
         }
         if (recording != null) {
-            out.append("\n\n--- trial=").append(sequence + 1).append(" current ---\n")
-                    .append(detailed ? recording.snapshot() : recording.summary());
+            out.append("\n\n--- trial=").append(sequence + 1).append(" current ---\n");
+            compareAudio(out, previousAudio, recording.audioTrialKey());
+            out.append(detailed ? recording.snapshot() : recording.summary());
         }
         return out.toString();
     }

@@ -24,7 +24,9 @@ import org.schabi.newpipe.player.datasource.sabr.SabrExtractorAdapter;
 import org.schabi.newpipe.player.datasource.sabr.SabrLog;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
 import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
+import org.schabi.newpipe.player.playqueue.PlayQueue;
 import org.schabi.newpipe.player.playqueue.PlayQueueItem;
+import org.schabi.newpipe.player.playqueue.SinglePlayQueue;
 import org.schabi.newpipe.player.stream.StreamCatalog;
 import org.schabi.newpipe.util.ListHelper;
 import org.schabi.newpipe.util.external_communication.ShareUtils;
@@ -40,6 +42,22 @@ public final class SabrPlayback {
     public static boolean isEnabled(final Context context) {
         return PreferenceManager.getDefaultSharedPreferences(context)
                 .getBoolean(context.getString(R.string.web_sabr_key), false);
+    }
+
+    // Only an explicit single-item background launch can opt out of queue and history resume.
+    // The next activated source still consumes the arm, so preloading cannot steal a trial.
+    @Nullable
+    public static SinglePlayQueue audioTrialQueue(final Context context, final PlayQueue queue) {
+        if (!SabrBatch.audioArmed() || !(queue instanceof SinglePlayQueue)
+                || queue.size() != 1 || !isEnabled(context)) {
+            return null;
+        }
+        final PlayQueueItem item = queue.getItem();
+        if (item == null || item.getServiceId() != ServiceList.YouTube.getServiceId()
+                || item.getStreamType() != StreamType.VIDEO_STREAM) {
+            return null;
+        }
+        return new SinglePlayQueue(item.copyWithoutRecovery());
     }
 
     private static String build(final Context context) {
