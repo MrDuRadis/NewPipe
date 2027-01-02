@@ -8,7 +8,14 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Map;
 
-/** Observe the outgoing protobuf before the write. Retain no opaque data or identifiers. */
+/**
+ * Observe the outgoing protobuf before the write. Retain no opaque data or identifiers.
+ *
+ * @param cookie comparison with the playback cookie held by the loader
+ * @param contexts comparison of both sent and withheld session contexts
+ * @param clock comparison with the optional elapsed time for this request
+ * @param elapsedMs decoded session duration in milliseconds, or -1 when unavailable
+ */
 record SabrRequestAudit(Path cookie, Path contexts, Path clock, long elapsedMs) {
     enum Path {
         UNOBSERVED, ABSENT, MATCH, MISMATCH, INVALID
