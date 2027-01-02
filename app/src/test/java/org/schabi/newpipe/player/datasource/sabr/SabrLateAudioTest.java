@@ -314,6 +314,7 @@ public final class SabrLateAudioTest {
         final var log = new SabrLog(null, true);
         final var session = new SabrSession(AUDIO);
         final long[] elapsed = {-1, 95000, 115000};
+        final int[] expectedBytes = {2, 1, 0};
         final long[] positions = {0, 44935, 54894};
         final byte[][] replies = {
             join(policy(1), initial(8), timedSegment(1, 0, 59907)),
@@ -332,15 +333,21 @@ public final class SabrLateAudioTest {
             final var reader = new UmpTrackReader(new ByteArrayInputStream(replies[i]),
                     AUDIO, session, status -> log.protection(true, call, status));
             final byte[] buffer = new byte[8];
-            while (reader.read(buffer, 0, buffer.length) != -1) {
-                // Commit only at a clean response boundary, as in the actual loader.
+            int delivered = 0;
+            int count = reader.read(buffer, 0, buffer.length);
+            while (count != -1) {
+                assertTrue(count > 0);
+                delivered += count;
+                count = reader.read(buffer, 0, buffer.length);
             }
+            assertEquals(expectedBytes[i], delivered);
             if (session.receivedSegment()) {
                 log.mediaEnd(true, call, session);
             }
-            log.umpResponse(true, i, reader, null, call, 0, 30);
+            log.umpResponse(true, i, reader, null, call, delivered, 30);
         }
         final String result = log.summary();
+        assertTrue(result.contains("deliveredBytes=3 lastMediaEndMs=69892 lastMediaCall=2"));
         assertTrue(result.contains("firstAfter60=(call=2 elapsedMs=95000 posMs=44935"
                 + " fromSegment=1 advanced=true endMs=69892 ump=COMPLETE_PENDING"));
         assertTrue(result.contains("firstPendingGap=(call=3 elapsedMs=115000 posMs=54894"
