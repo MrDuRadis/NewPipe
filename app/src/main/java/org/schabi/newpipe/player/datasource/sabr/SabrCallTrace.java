@@ -22,6 +22,7 @@ final class SabrCallTrace extends EventListener {
     private volatile boolean webDeliveryHeaders;
     private SabrProofAudit.Path path = SabrProofAudit.Path.UNOBSERVED;
     private SabrRequestAudit sessionAudit = SabrRequestAudit.NONE;
+    private SabrFieldAudit fields = SabrFieldAudit.UNOBSERVED;
     private int expectedBytes = -1;
     private volatile boolean fullWrite;
 
@@ -30,12 +31,17 @@ final class SabrCallTrace extends EventListener {
         expectedBytes = size;
     }
 
-    void inspectSession(final SabrRequestAudit audit) {
+    void inspectSession(final SabrRequestAudit audit, final SabrFieldAudit result) {
+        fields = result;
         sessionAudit = audit;
     }
 
     SabrRequestAudit sessionAudit() {
         return sessionAudit;
+    }
+
+    SabrFieldAudit fields() {
+        return fields;
     }
 
     SabrProofAudit.Path path() {
@@ -49,7 +55,7 @@ final class SabrCallTrace extends EventListener {
     String proofInfo() {
         final String write = bodySent ? "SIZE_MISMATCH" : "UNOBSERVED";
         return " proofPath=" + path + " bodyWrite=" + (fullWrite ? "COMPLETE" : write)
-                + sessionAudit.details();
+                + sessionAudit.details() + " fields=" + fields;
     }
 
     @Override

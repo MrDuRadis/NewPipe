@@ -224,6 +224,7 @@ public final class SabrLateAudioTest {
             final String result = log.summary();
             assertTrue(result.contains("result=PENDING_NO_MEDIA"));
             assertTrue(result.contains("cookieMatches=9 contextMatches=9 firstStateGapCall=0"));
+            assertTrue(result.contains("fieldMatches=10 firstFieldGapCall=0"));
             assertTrue(result.contains("firstTargetMs=15000 lastTargetMs=15000"));
             assertTrue(result.contains("pendingGaps=3 sameCookieAtGap=1 changedCookieAtGap=2"));
             assertTrue(result.contains("latePositionMs=67900"));

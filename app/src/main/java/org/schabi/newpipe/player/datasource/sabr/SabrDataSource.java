@@ -484,7 +484,9 @@ public final class SabrDataSource extends BaseDataSource {
         if (log != null && log.enabled()) {
             trace.inspect(SabrProofAudit.inspect(active.proofDiagnostics, active.token, body),
                     body.length);
-            trace.inspectSession(SabrRequestAudit.inspect(session, body, wallMs));
+            trace.inspectSession(SabrRequestAudit.inspect(session, body, wallMs),
+                    SabrFieldAudit.inspect(body, track, active.config, session,
+                            playerTimeMs, peer));
         }
         final Request request = new Request.Builder()
                 .tag(SabrCallTrace.class, trace)

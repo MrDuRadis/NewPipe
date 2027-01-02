@@ -111,6 +111,8 @@ final class UmpTrackReader {
     private int controlParts;
     private final StringBuilder controlSample = new StringBuilder();
     private String protection = "-";
+    private String startThresholds;
+    private String cancellationThresholds;
 
     UmpTrackReader(final InputStream source, final SabrTrack track) {
         this(source, track, null);
@@ -252,6 +254,10 @@ final class UmpTrackReader {
         controlsOnly &= type == PLAYBACK_START_POLICY || type == PROTECTION
                 || type == REQUEST_IDENTIFIER || type == REQUEST_CANCELLATION_POLICY
                 || type == NEXT_REQUEST_POLICY;
+        handlePart(type, length);
+    }
+
+    private void handlePart(final int type, final int length) throws IOException {
         switch (type) {
             case MEDIA_HEADER:
                 start(SabrWire.header(metadata(length)));
@@ -263,36 +269,25 @@ final class UmpTrackReader {
                 finish(length);
                 break;
             case NEXT_REQUEST_POLICY:
-                if (session != null) {
-                    final byte[] policy = metadata(length);
-                    recordControl(type, policy);
-                    try {
-                        session.policy(policy);
-                    } catch (final IOException error) {
-                        throw controlError(error);
-                    }
-                } else {
-                    readControl(type, length);
-                }
-                break;
             case CONTEXT_UPDATE:
+            case CONTEXT_SENDING_POLICY:
                 if (session == null) {
                     readControl(type, length);
-                } else {
-                    final byte[] update = metadata(length);
-                    recordControl(type, update);
-                    try {
-                        session.contextUpdate(update);
-                    } catch (final IOException error) {
-                        throw controlError(error);
+                    break;
+                }
+                final byte[] control = metadata(length);
+                recordControl(type, control);
+                try {
+                    if (type == NEXT_REQUEST_POLICY) {
+                        session.policy(control);
+                    } else if (type == CONTEXT_UPDATE) {
+                        session.contextUpdate(control);
+                    } else {
+                        session.contextSendingPolicy(control);
                     }
+                } catch (final IOException error) {
+                    throw controlError(error);
                 }
-                break;
-            case CONTEXT_SENDING_POLICY:
-                if (session != null) {
-                    throw controlError(new IOException("Unsupported SABR context sending policy"));
-                }
-                readControl(type, length);
                 break;
             case PLAYBACK_START_POLICY:
                 // Diagnostic only; this does not implement a new playback policy.
@@ -312,7 +307,7 @@ final class UmpTrackReader {
             case REQUEST_IDENTIFIER:
             case REQUEST_CANCELLATION_POLICY:
                 requestMetadata = true;
-                discard(length);
+                readControl(type, length);
                 break;
             case REDIRECT:
                 if (redirect != null) {
@@ -331,6 +326,7 @@ final class UmpTrackReader {
             case SERVER_ERROR:
             case SEEK:
             case RELOAD:
+                readControl(type, length);
                 throw new IOException("SABR session cannot continue");
             case PROTECTION:
                 readProtection(length);
@@ -488,7 +484,13 @@ final class UmpTrackReader {
     private void recordControl(final int type, final byte[] payload) {
         controlParts++;
         if (controlParts <= LOG_CONTROLS) {
-            appendSample(controlSample, UmpControlDiagnostics.describe(type, payload));
+            final String description = UmpControlDiagnostics.describe(type, payload);
+            appendSample(controlSample, description);
+            if (type == PLAYBACK_START_POLICY) {
+                startThresholds = description;
+            } else if (type == REQUEST_CANCELLATION_POLICY) {
+                cancellationThresholds = description;
+            }
         }
     }
 
@@ -498,6 +500,22 @@ final class UmpTrackReader {
 
     SabrSession.CookieChange cookieChange() {
         return session == null ? SabrSession.CookieChange.NO_POLICY : session.cookieChange();
+    }
+
+    String startThresholds() {
+        return startThresholds;
+    }
+
+    String cancellationThresholds() {
+        return cancellationThresholds;
+    }
+
+    int finalSegment() {
+        return session == null ? -1 : session.finalSegment();
+    }
+
+    long declaredEndMs() {
+        return session == null ? -1 : session.declaredEndMs();
     }
 
     int targetMs() {

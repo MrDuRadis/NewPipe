@@ -52,6 +52,20 @@ same public video with the unchanged app on the same connection beyond the repor
 cutoff. Check seeking and background playback. Record only version, time to stall,
 selected format and outcome. Keep signed URLs, visitor data and tokens out of logs.
 
+## Checking the SABR fields
+
+See the [field inventory and observed limits](SABR_FIELDS.md) for all 331
+field declarations and 47 UMP IDs in the pinned community schemas. The
+request checks run only with diagnostics enabled and do not send extra POSTs.
+
+In the compact comparison, compare `fieldMatches` with `calls`. Check
+`firstFieldGapCall` and `firstFieldIssue` for problems in the serialized client,
+configuration, track selection, initialization, position, mask or ranges.
+The existing proof and session checks remain separate. Compare
+`declaredLastSegment` and `declaredEndMs` with the last completed range.
+`lastStart` and `lastCancellation` retain the most recent sampled numeric
+policies. These thresholds do not control the player.
+
 ## Checking attestation on audio alone
 
 In paired playback the first video requirement stops new requests on the
@@ -363,8 +377,8 @@ numeric fields, booleans and presence flags only. Missing integers are -1;
 missing booleans are absent. An opaque context value, playback cookie, video
 identifier, or unknown field is never included. Malformed ignored controls
 are recorded as INVALID_METADATA without changing playback behavior.
-These diagnostics do not implement context exchange, replay the request, or
-infer the meaning of the snackbar identifier.
+Context exchange is handled separately by the session. Diagnostics never
+replay requests or infer the meaning of the snackbar identifier.
 
 
 ## Honoring a server control wait
@@ -376,9 +390,10 @@ as `CONTROL_WAIT`, not incomplete media. The next exchange uses the same
 session after the full server delay. The delay is cancellable; at most
 three consecutive control waits and 30 seconds in total are allowed
 without completed media. Session context values and cookies remain
-opaque, are sent only as directed, and are never logged. Unsupported
-context scopes, write policies or sending policies stop the source with
-`CONTROL_ERROR`; no media progress or access permission is fabricated.
+opaque, are sent only as directed, and are never logged. Part 59 can start,
+stop or discard previously issued types in this open. Unsupported context
+scopes, write policies or sending policies stop the source with
+`CONTROL_ERROR`. No media progress or access permission is fabricated.
 A successful session still requires actual media and player progress.
 The implementation does not render ads or implement ad playback;
 server requirements it cannot support remain terminal.

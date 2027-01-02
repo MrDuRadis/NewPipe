@@ -49,6 +49,9 @@ final class SabrWire {
     static Header header(final byte[] bytes) throws IOException {
         final CodedInputStream input = CodedInputStream.newInstance(bytes);
         final Header result = new Header();
+        boolean hasStart = false;
+        boolean hasDuration = false;
+        byte[] timeRange = null;
         while (!input.isAtEnd()) {
             final int tag = input.readTag();
             switch (tag) {
@@ -78,12 +81,14 @@ final class SabrWire {
                     break;
                 case 88:
                     result.startMs = input.readInt64();
+                    hasStart = true;
                     break;
                 case 96:
                     result.durationMs = input.readInt64();
+                    hasDuration = true;
                     break;
                 case 122:
-                    readTimeRange(result, CodedInputStream.newInstance(input.readByteArray()));
+                    timeRange = input.readByteArray();
                     break;
                 case 136:
                 case 144:
@@ -103,13 +108,18 @@ final class SabrWire {
                     break;
             }
         }
+        // Proto2 presence matters even for zero. Never let field order decide a range.
+        if (timeRange != null && (!hasStart || !hasDuration)) {
+            readTimeRange(result, CodedInputStream.newInstance(timeRange), hasStart, hasDuration);
+        }
         if (result.itag <= 0) {
             throw new IOException("Missing media format");
         }
         return result;
     }
 
-    private static void readTimeRange(final Header header, final CodedInputStream input)
+    private static void readTimeRange(final Header header, final CodedInputStream input,
+                                      final boolean hasStart, final boolean hasDuration)
             throws IOException {
         long start = 0;
         long duration = 0;
@@ -131,14 +141,25 @@ final class SabrWire {
                     break;
             }
         }
-        if (scale > 0) {
-            if (header.startMs == 0) {
-                header.startMs = (long) Math.floor(start * 1000.0 / scale);
-            }
-            if (header.durationMs == 0) {
-                header.durationMs = (long) Math.ceil(duration * 1000.0 / scale);
-            }
+        if (!hasStart) {
+            header.startMs = milliseconds(start, scale, false);
         }
+        if (!hasDuration) {
+            header.durationMs = milliseconds(duration, scale, true);
+        }
+    }
+
+    private static long milliseconds(final long ticks, final int scale, final boolean roundUp)
+            throws IOException {
+        if (ticks < 0 || scale <= 0) {
+            throw new IOException("Invalid UMP time range");
+        }
+        final long seconds = ticks / scale;
+        final long fraction = (ticks % scale * 1000 + (roundUp ? scale - 1L : 0)) / scale;
+        if (seconds > (Long.MAX_VALUE - fraction) / 1000) {
+            throw new IOException("UMP time range overflow");
+        }
+        return seconds * 1000 + fraction;
     }
 
     private static void setItag(final Header header, final int value) throws IOException {

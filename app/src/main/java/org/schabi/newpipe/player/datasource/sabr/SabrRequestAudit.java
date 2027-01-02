@@ -54,7 +54,7 @@ record SabrRequestAudit(Path cookie, Path contexts, Path clock, long elapsedMs) 
         return absent ? Path.ABSENT : Path.MATCH;
     }
 
-    private static long number(final byte[] message, final int field) throws IOException {
+    static long number(final byte[] message, final int field) throws IOException {
         final var input = CodedInputStream.newInstance(message);
         long value = -1;
         while (!input.isAtEnd()) {

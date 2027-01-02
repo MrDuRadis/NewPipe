@@ -95,7 +95,7 @@ public final class SabrLog {
         private final SessionStats state = new SessionStats();
 
         void audit(final SabrCallTrace trace, final int call) {
-            state.request(trace.sessionAudit(), call);
+            state.request(trace.sessionAudit(), trace.fields(), call);
             lastProofPath = trace.path();
             if (lastProofPath == SabrProofAudit.Path.MATCH) {
                 proofMatches++;
@@ -113,6 +113,7 @@ public final class SabrLog {
             currentCall = call;
             // Another open or renewal cannot inherit confirmation from an old session.
             if (number == 0 && protection != Protection.REQUIRED) {
+                state.newOpen();
                 protection = Protection.UNSEEN;
                 pendingCall = 0;
                 confirmedCall = 0;
@@ -175,6 +176,9 @@ public final class SabrLog {
     }
 
     private static final class SessionStats {
+        private int fieldMatches;
+        private int firstFieldGap;
+        private SabrFieldAudit firstFieldIssue;
         private int cookieMatches;
         private int contextMatches;
         private int firstGap;
@@ -186,8 +190,18 @@ public final class SabrLog {
         private int gaps;
         private int sameAtGap;
         private int changedAtGap;
+        private int declaredLastSegment = -1;
+        private long declaredEndMs = -1;
+        private String startThresholds;
+        private String cancellationThresholds;
 
-        void request(final SabrRequestAudit audit, final int call) {
+        void request(final SabrRequestAudit audit, final SabrFieldAudit fields, final int call) {
+            if (fields == SabrFieldAudit.MATCH) {
+                fieldMatches++;
+            } else if (firstFieldGap == 0) {
+                firstFieldIssue = fields;
+                firstFieldGap = call;
+            }
             if (audit.cookie() == SabrRequestAudit.Path.MATCH) {
                 cookieMatches++;
             }
@@ -206,7 +220,22 @@ public final class SabrLog {
             }
         }
 
+        void newOpen() {
+            declaredLastSegment = -1;
+            declaredEndMs = -1;
+            startThresholds = null;
+            cancellationThresholds = null;
+        }
+
         void response(final UmpTrackReader reader) {
+            declaredLastSegment = reader.finalSegment();
+            declaredEndMs = reader.declaredEndMs();
+            if (reader.startThresholds() != null) {
+                startThresholds = reader.startThresholds();
+            }
+            if (reader.cancellationThresholds() != null) {
+                cancellationThresholds = reader.cancellationThresholds();
+            }
             if (reader.targetMs() > 0) {
                 if (firstTargetMs == 0) {
                     firstTargetMs = reader.targetMs();
@@ -236,7 +265,19 @@ public final class SabrLog {
                     .append(" lastTargetMs=").append(lastTargetMs)
                     .append(" pendingGaps=").append(gaps)
                     .append(" sameCookieAtGap=").append(sameAtGap)
-                    .append(" changedCookieAtGap=").append(changedAtGap);
+                    .append(" changedCookieAtGap=").append(changedAtGap)
+                    .append(" fieldMatches=").append(fieldMatches)
+                    .append(" firstFieldGapCall=").append(firstFieldGap)
+                    .append(" firstFieldIssue=").append(firstFieldIssue == null
+                            ? "NONE" : firstFieldIssue)
+                    .append(" declaredLastSegment=").append(declaredLastSegment)
+                    .append(" declaredEndMs=").append(declaredEndMs);
+            if (startThresholds != null) {
+                out.append(" lastStart=").append(startThresholds);
+            }
+            if (cancellationThresholds != null) {
+                out.append(" lastCancellation=").append(cancellationThresholds);
+            }
         }
     }
 
@@ -646,7 +687,9 @@ public final class SabrLog {
         final TrackStats summary = stats(audio);
         summary.bytes += delivered;
         summary.lastOutcome = reader.outcome();
-        summary.state.response(reader);
+        if (summary.currentCall == call) {
+            summary.state.response(reader);
+        }
         if (reader.policyDecision() != SabrSession.PolicyDecision.NONE) {
             summary.lastDecision = reader.policyDecision();
         }

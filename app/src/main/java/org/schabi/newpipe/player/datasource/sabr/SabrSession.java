@@ -35,6 +35,7 @@ final class SabrSession {
     private PolicyDecision policyDecision = PolicyDecision.NONE;
     private boolean followedControlWait;
     private int finalSegment = -1;
+    private long declaredEndMs = -1;
     private int firstSegment;
     private long startMs;
     private int lastSegment;
@@ -78,6 +79,7 @@ final class SabrSession {
         final CodedInputStream input = CodedInputStream.newInstance(bytes);
         final SabrWire.Header format = new SabrWire.Header();
         long last = -1;
+        long duration = -1;
         while (!input.isAtEnd()) {
             final int tag = input.readTag();
             switch (tag) {
@@ -87,6 +89,9 @@ final class SabrSession {
                 case 18:
                     SabrWire.readFormat(format,
                             CodedInputStream.newInstance(input.readByteArray()));
+                    break;
+                case 24:
+                    duration = input.readInt64();
                     break;
                 case 32:
                     last = input.readInt64();
@@ -105,6 +110,18 @@ final class SabrSession {
             throw new IOException("Invalid SABR final segment");
         }
         finalSegment = (int) last;
+        // Diagnostic only. Only completed segments advance the buffered range.
+        if (duration >= 0) {
+            declaredEndMs = duration;
+        }
+    }
+
+    int finalSegment() {
+        return finalSegment;
+    }
+
+    long declaredEndMs() {
+        return declaredEndMs;
     }
 
     void beginResponse() {
@@ -352,7 +369,48 @@ final class SabrSession {
         if (!contexts.containsKey(type) && contexts.size() >= MAX_CONTEXTS) {
             throw new IOException("Too many SABR contexts");
         }
-        contexts.put(type, new Context(value, send));
+        final Context previous = contexts.get(type);
+        contexts.put(type, new Context(value, send || previous != null && previous.send));
+    }
+
+    // Part 59 operates only on values already issued to this open. Validate the entire
+    // policy before mutating any value. Both packed and unpacked int32 lists are legal.
+    void contextSendingPolicy(final byte[] bytes) throws IOException {
+        final CodedInputStream input = CodedInputStream.newInstance(bytes);
+        final Map<Integer, Integer> actions = new LinkedHashMap<>();
+        while (!input.isAtEnd()) {
+            final int tag = input.readTag();
+            final int action = tag >>> 3;
+            if (action < 1 || action > 3 || ((tag & 7) != 0 && (tag & 7) != 2)) {
+                throw new IOException("Unsupported SABR context policy");
+            }
+            if ((tag & 7) == 0) {
+                addAction(actions, action, input.readInt32());
+            } else {
+                final CodedInputStream list = CodedInputStream.newInstance(input.readByteArray());
+                while (!list.isAtEnd()) {
+                    addAction(actions, action, list.readInt32());
+                }
+            }
+        }
+        if (actions.isEmpty()) {
+            throw new IOException("Empty SABR context policy");
+        }
+        for (final var entry : actions.entrySet()) {
+            final int type = entry.getKey();
+            if (entry.getValue() == 3) {
+                contexts.remove(type);
+            } else {
+                contexts.put(type, new Context(contexts.get(type).value, entry.getValue() == 1));
+            }
+        }
+    }
+
+    private void addAction(final Map<Integer, Integer> actions, final int action, final int type)
+            throws IOException {
+        if (!contexts.containsKey(type) || actions.put(type, action) != null) {
+            throw new IOException("Unknown or repeated SABR context type");
+        }
     }
 
     private void checkIdentity(final SabrWire.Header header) throws IOException {
