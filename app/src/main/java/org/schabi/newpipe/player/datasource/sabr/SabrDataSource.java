@@ -98,6 +98,7 @@ public final class SabrDataSource extends BaseDataSource {
     private boolean firstBytes;
     private boolean lateAudioResponse;
     private long responseBytes;
+    private boolean responseReported;
     private volatile CountDownLatch cancelled;
     @Nullable private volatile Call pending;
     @Nullable private Response response;
@@ -504,6 +505,7 @@ public final class SabrDataSource extends BaseDataSource {
         // admitted may finish; no shared lock is held during network I/O.
         checkAttestation();
         responseBytes = 0;
+        responseReported = false;
         requestStartedNanos = System.nanoTime();
         response = execute(call, playerTimeMs, trace, peer);
         checkCancelled();
@@ -802,7 +804,7 @@ public final class SabrDataSource extends BaseDataSource {
                     }
                     bytesTransferred(count);
                 }
-                if (count != C.RESULT_END_OF_INPUT) {
+                if (count != C.RESULT_END_OF_INPUT || responseReported) {
                     return count;
                 }
                 // Only expose selected segments once this response has ended cleanly.
@@ -813,6 +815,8 @@ public final class SabrDataSource extends BaseDataSource {
                     publication.publish(session);
                 }
                 if (session.complete()) {
+                    // A comparison may be copied before ExoPlayer closes the final response.
+                    reportResponse();
                     return count;
                 }
                 nextResponse();
@@ -881,15 +885,23 @@ public final class SabrDataSource extends BaseDataSource {
         }
     }
 
+    private void reportResponse() {
+        if (responseReported) {
+            return;
+        }
+        responseReported = true;
+        if (reader != null && log != null && log.enabled()) {
+            log.umpResponse(track.audio, requestNumber - 1, reader, active.proofDiagnostics,
+                    logCall, responseBytes, elapsedMs(requestStartedNanos));
+        }
+        if (responseBytes > 0) {
+            record(SabrLog.Event.TRACK_BYTES, responseBytes);
+        }
+    }
+
     private void closeResponse() {
         if (response != null) {
-            if (reader != null && log != null && log.enabled()) {
-                log.umpResponse(track.audio, requestNumber - 1, reader, active.proofDiagnostics,
-                        logCall, responseBytes, elapsedMs(requestStartedNanos));
-            }
-            if (responseBytes > 0) {
-                record(SabrLog.Event.TRACK_BYTES, responseBytes);
-            }
+            reportResponse();
             response.close();
             response = null;
         }

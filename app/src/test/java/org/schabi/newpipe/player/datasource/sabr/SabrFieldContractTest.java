@@ -226,7 +226,13 @@ public final class SabrFieldContractTest {
         assertTrue(log.snapshot().contains("REQUEST_ID(tokenPresent=true)"));
         assertFalse(log.snapshot().contains("secret"));
         assertFalse(report.contains("secret"));
+        assertTrue(report.contains("deliveredBytes=2 lastMediaEndMs=10"));
+        assertArrayEquals(bytes(), drain(loader));
         loader.close();
+        assertTrue(log.summary().contains("deliveredBytes=2 lastMediaEndMs=10"));
+        final String detail = log.snapshot();
+        assertEquals(detail.indexOf("UMP_RESPONSE"), detail.lastIndexOf("UMP_RESPONSE"));
+        assertEquals(detail.indexOf("RANGE call="), detail.lastIndexOf("RANGE call="));
     }
 
     @Test
