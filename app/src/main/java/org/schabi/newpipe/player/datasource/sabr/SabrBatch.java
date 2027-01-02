@@ -24,6 +24,11 @@ public final class SabrBatch {
         A_BASELINE, B_ELAPSED, C_RATE
     }
 
+    public enum CloseReason {
+        SOURCE_CHANGED, SOURCE_DETACHED, PLAYER_REPLACED, PLAYER_RELEASED,
+        QUEUE_BLOCKED, SETTINGS_CHANGED
+    }
+
     public enum Speed {
         PLAYER(0f), SLOW(0.75f), NORMAL(1f), FAST(1.25f), HALF(0.5f);
 
@@ -72,11 +77,13 @@ public final class SabrBatch {
         private final String full;
         private final String summary;
 
-        Trial(final SabrLog log) {
-            sessionKey = log.sessionKey;
-            audioKey = log.audioTrialKey();
-            full = log.snapshot();
-            summary = log.summary();
+        Trial(final SabrLog log, final CloseReason reason) {
+            synchronized (log) {
+                sessionKey = log.sessionKey;
+                audioKey = log.audioTrialKey();
+                full = log.render(true, reason);
+                summary = log.render(false, reason);
+            }
         }
     }
 
@@ -137,7 +144,7 @@ public final class SabrBatch {
 
     static synchronized void activate(@Nullable final SabrLog log) {
         if (attached != log) {
-            finish();
+            finish(log == null ? CloseReason.SOURCE_DETACHED : CloseReason.SOURCE_CHANGED);
             attached = log;
             if (pendingAudio != null && selectedAudio != null && log != null
                     && log.sessionKey.equals(selectedAudio.sessionKey)
@@ -151,11 +158,21 @@ public final class SabrBatch {
         }
     }
 
+    public static synchronized void detach(final CloseReason reason) {
+        finish(reason);
+        attached = null;
+    }
+
     public static synchronized void configure(@Nullable final Options next) {
-        if (next == null || (recording != null && recording.finished())) {
-            finish();
-        }
         options = next;
+        // General collection preferences apply to the next item during a one-shot trial.
+        // Clear still explicitly drops the current trial and its history.
+        if (recording != null && isAudioProbe(recording.plan()) && !recording.finished()) {
+            return;
+        }
+        if (next == null || (recording != null && recording.finished())) {
+            finish(CloseReason.SETTINGS_CHANGED);
+        }
         start(next);
     }
 
@@ -174,9 +191,9 @@ public final class SabrBatch {
         recording.configure(next);
     }
 
-    private static void finish() {
+    private static void finish(final CloseReason reason) {
         if (recording != null) {
-            HISTORY.addLast(new Trial(recording));
+            HISTORY.addLast(new Trial(recording, reason));
             recording.configure(null);
             recording = null;
         }

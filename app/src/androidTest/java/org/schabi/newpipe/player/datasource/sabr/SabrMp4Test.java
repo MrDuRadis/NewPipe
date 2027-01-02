@@ -5,6 +5,7 @@
 package org.schabi.newpipe.player.datasource.sabr;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -36,6 +37,8 @@ import com.google.android.exoplayer2.util.MimeTypes;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.schabi.newpipe.R;
+import org.schabi.newpipe.error.ErrorInfo;
 import org.schabi.newpipe.extractor.services.youtube.PoTokenDiagnostics;
 import org.schabi.newpipe.player.mediaitem.StreamInfoTag;
 
@@ -411,6 +414,15 @@ public final class SabrMp4Test {
 
     @Test
     public void audioOnlyRefusalComesFromTheAudioLoader() throws Exception {
+        audioOnlyProtectionFailure(true);
+    }
+
+    @Test
+    public void audioOnlyPendingWithoutMediaHasItsOwnErrorMessage() throws Exception {
+        audioOnlyProtectionFailure(false);
+    }
+
+    private void audioOnlyProtectionFailure(final boolean required) throws Exception {
         final var calls = new AtomicInteger();
         final var client = new OkHttpClient.Builder().addInterceptor(chain -> {
             final int index = calls.getAndIncrement();
@@ -419,9 +431,13 @@ public final class SabrMp4Test {
                 write(out, 58, 2, 8, 2);
                 out.write(requestedMedia(chain.request(), true));
             } else if (index == 1) {
-                write(out, 47, 0, 58, 4, 8, 3, 16, 10);
+                if (required) {
+                    write(out, 47, 0, 58, 4, 8, 3, 16, 10);
+                } else {
+                    write(out, 58, 2, 8, 2);
+                }
             } else {
-                throw new IOException("Unexpected audio request after refusal");
+                throw new IOException("Unexpected audio request after terminal protection");
             }
             return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                     .code(200).message("fixture").body(ResponseBody.create(out.readByteArray(),
@@ -458,15 +474,23 @@ public final class SabrMp4Test {
                 player.prepare();
                 player.play();
             });
-            assertTrue("No audio refusal", done.await(20, TimeUnit.SECONDS));
+            assertTrue("No terminal audio protection response", done.await(20, TimeUnit.SECONDS));
             final var cause = SabrDataSource.ResponseFailure.find(failure.get());
             assertTrue(cause instanceof SabrDataSource.ProtectionFailure protection
-                    && protection.isAttestationRequired());
+                    && protection.isAttestationRequired() == required
+                    && protection.isPendingWithoutMedia() != required);
             assertEquals(2, calls.get());
-            assertEquals(SabrLog.Protection.REQUIRED, log.protectionReport().audio());
+            assertEquals(required ? SabrLog.Protection.REQUIRED : SabrLog.Protection.PENDING,
+                    log.protectionReport().audio());
             assertEquals(SabrLog.Protection.UNSEEN, log.protectionReport().video());
-            assertTrue(log.summary().contains("audioProbe targetMs=90000 result="
-                    + "ATTESTATION_REQUIRED"));
+            assertTrue(log.summary().contains("lastUmp=" + (required
+                    ? "ATTESTATION_REQUIRED" : "PROTECTION_PENDING_NO_COMPLETE_MEDIA")));
+            final var context = instrumentation.getTargetContext();
+            assertEquals(context.getString(required ? R.string.sabr_attestation_required
+                            : R.string.sabr_pending_without_media),
+                    ErrorInfo.Companion.getMessage(failure.get(), null, null)
+                            .getText(context).toString());
+            assertFalse(ErrorInfo.Companion.isRetryable(failure.get()));
             // The interceptor short-circuits the socket. It cannot certify a network write.
             assertTrue(log.summary().contains("proofMatches=2 verifiedWrites=0"));
             log.configure(null);

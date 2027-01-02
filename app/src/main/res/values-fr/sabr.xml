@@ -45,6 +45,7 @@
     <string name="sabr_web_no_player_context">SABR · Version du lecteur WEB absente</string>
     <string name="sabr_media_denied">SABR · HTTP 403 · Lecture directe</string>
     <string name="sabr_attestation_required">YouTube exige une attestation du flux. Cette session SABR ne peut pas continuer. Vous pouvez ouvrir la vidéo dans YouTube ou dans votre navigateur.</string>
+    <string name="sabr_pending_without_media">Le serveur SABR ne fournit plus de média alors que la vérification du flux est toujours en attente. Cette session ne peut pas continuer. Vous pouvez ouvrir la vidéo dans YouTube ou dans votre navigateur.</string>
     <string name="sabr_lab">Labo SABR</string>
     <string name="sabr_lab_summary">Regroupez 20 essais. Réglez la vitesse, les pauses et la fréquence des relevés. Copiez le comparatif ici.</string>
     <string name="sabr_count">%1$d essais sur %2$d • %3$d anciens essais écartés</string>
@@ -54,7 +55,7 @@
     <string name="sabr_audio_probe">Audio A · témoin b74 (90 s)</string>
     <string name="sabr_audio_cancel">Annuler l’essai audio en attente</string>
     <string name="sabr_audio_armed">Prêt. Choisissez Arrière-plan sur une vidéo. Cet essai démarre à zéro.</string>
-    <string name="sabr_audio_help">B envoie la durée de session. C ajoute la vitesse mesurée. A reprend b74 à 1×. Pour chaque essai, faites un appui long sur la même vidéo de la liste et choisissez Arrière-plan. Le test démarre à zéro et préserve la progression enregistrée. Copiez le comparatif avant de fermer l’appli. Arrêtez les essais en cas de refus.</string>
+    <string name="sabr_audio_help">B envoie la durée de session. C ajoute la vitesse mesurée. A reprend b74 à 1×. Pour chaque essai, faites un appui long sur la même vidéo de la liste et choisissez Arrière-plan. Le test démarre à zéro et préserve la progression enregistrée. Copiez le comparatif avant de fermer l’appli. Arrêtez les essais en cas de refus. Les réglages généraux de collecte s’appliquent après l’essai audio actif. Attendez le démarrage de la lecture.</string>
     <string name="sabr_collect">Enregistrer la source active et les suivantes</string>
     <string name="sabr_speed">Vitesse temporaire des essais</string>
     <string name="sabr_pause30">Pause à 30 s</string>

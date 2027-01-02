@@ -167,6 +167,33 @@ public final class SabrBatchTest {
     }
 
     @Test
+    public void generalPreferencesDoNotInterruptAnActiveAudioTrial() {
+        SabrBatch.armAudio(SabrBatch.AudioMode.C_RATE, true);
+        final var log = new SabrLog(null, true);
+        activateSelected(log);
+        log.speed(0.5f, 0);
+        SabrBatch.configure(null);
+        SabrBatch.configure(NORMAL);
+        assertEquals(SabrBatch.Speed.HALF, log.plan().speed);
+        assertEquals(new SabrWire.Timing(5000, 0.5f), log.audioTiming(5000));
+        assertEquals(1, SabrBatch.size());
+        assertTrue(SabrBatch.export(false).contains("trial=1 current"));
+        log.player(SabrLog.Event.PLAYING, 0, 3);
+        log.player(SabrLog.Event.PLAYER_ERROR, 69800, 2000);
+        log.progress(69800, 0, false, false, 1f, -1, -1);
+        assertTrue(log.summary().contains("trialSpeed=0.5 measuredSpeed=0.5 speedChangedAtMs=-1"));
+        SabrBatch.detach(SabrBatch.CloseReason.PLAYER_RELEASED);
+        assertTrue(SabrBatch.export(false).contains("closedBy=PLAYER_RELEASED"));
+        final var next = new SabrLog(null, true);
+        SabrLog.activate(next);
+        assertEquals(NORMAL, next.plan());
+        assertFalse(next.isAudioTrial());
+        SabrBatch.clear();
+        assertNull(next.plan());
+        assertEquals(0, SabrBatch.size());
+    }
+
+    @Test
     public void audioProbeUsesOneActivatedAudioSourceAndKeepsTheLastReport() {
         SabrBatch.armAudio(true);
         final var picture = new SabrLog(null, false);

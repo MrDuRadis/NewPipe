@@ -138,12 +138,27 @@ The delivered bytes and final player position matched b73a1 and b74a1.
   the elapsed threshold alone cannot explain this stop. An earlier segment
   stalling on the first request after a minute supports a time dependency.
   Neither outcome identifies a particular attestation failure.
-* Optional independent comparison against b78a1 at 1×, only without a refusal.
-  Leave the half-speed box clear and choose **Audio C** for the same item
-  from zero. C adds ClientAbrState field 35 to B only with a real player
-  sample. Compare `rateMatches`, `firstRateCall` and `lastAbrRate`. If a
-  continuation was sent before a sample, field 35 is absent on that call.
-  Copy the comparison once for the whole batch. No raw session data is needed.
+* b83a1 on API 37 provided valid B trials at 1× and 0.5× and a C trial
+  at 0.5×. All three stopped receiving media at call 8 after segment 7.
+  They delivered exactly 1,162,296 bytes through position 69,892 ms.
+  The first gap occurred at 60,261, 115,061 and 114,949 ms of elapsed
+  session time, respectively. All nine C continuations carried the
+  measured rate of 0.5. This eliminates a strict 60 s elapsed cutoff and
+  reporting the measured rate alone as sufficient explanations or fixes
+  for these observations. The same segment, request count and byte count
+  remain correlated. The actual server decision is unknown.
+* The early C at 1× closed before its first continuation. A separate
+  detailed C trace recorded an initial server-requested 4,800 ms wait.
+  The shorter log cannot identify why its capture ended or the wait it
+  received. The new `closedBy` and `openingDelayMs` fields distinguish
+  capture closure from a mature playback failure. General collection
+  settings now leave an active one-shot trial intact. Explicit Clear
+  still clears it. The measured trial speed excludes post-error resets.
+* These observations do not establish native stream attestation support.
+  No further timing variant is requested on this evidence. Stop on
+  explicit refusal and preserve existing terminal handling. A stalled
+  pending response has its own user-facing error and is not retryable.
+  The transport and server response handling are unchanged.
 
 ### Earlier controls
 

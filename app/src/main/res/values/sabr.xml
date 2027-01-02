@@ -48,6 +48,7 @@
     <string name="sabr_media_denied">SABR · HTTP 403 · Direct playback</string>
     <string name="sabr_media_incomplete">SABR · Incomplete media · Direct playback</string>
     <string name="sabr_attestation_required">YouTube requires stream attestation. This SABR session cannot continue. You can open the video in YouTube or in your browser.</string>
+    <string name="sabr_pending_without_media">The SABR stream stopped delivering media while stream protection was still pending. This session cannot continue. You can open the video in YouTube or in your browser.</string>
     <string name="sabr_lab_key" translatable="false">sabr_lab</string>
     <string name="sabr_save_key" translatable="false">sabr_save_batch</string>
     <string name="sabr_lab">SABR lab</string>
@@ -59,7 +60,7 @@
     <string name="sabr_audio_probe">Audio A · b74 baseline (90 s)</string>
     <string name="sabr_audio_cancel">Cancel the pending audio test</string>
     <string name="sabr_audio_armed">Ready. Choose Background on a single video. This trial starts at zero.</string>
-    <string name="sabr_audio_help">Choose B for elapsed time or C to add measured speed. A repeats b74 at 1×. Long-press the same video in the list and choose Background for each trial. The trial starts at zero and preserves saved progress. Copy the comparison before closing the app. Stop on refusal.</string>
+    <string name="sabr_audio_help">Choose B for elapsed time or C to add measured speed. A repeats b74 at 1×. Long-press the same video in the list and choose Background for each trial. The trial starts at zero and preserves saved progress. Copy the comparison before closing the app. Stop on refusal. General collection preferences apply after the active audio trial. Wait for playback to start.</string>
     <string name="sabr_collect">Record the active and following sources</string>
     <string name="sabr_speed">Temporary speed during tests</string>
     <string name="sabr_pause30">Pause once at 30 s</string>

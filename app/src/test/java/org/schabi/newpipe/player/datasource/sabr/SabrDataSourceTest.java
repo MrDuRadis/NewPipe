@@ -1243,6 +1243,47 @@ public final class SabrDataSourceTest {
     }
 
     @Test
+    public void closedAudioTrialRecordsTheInitialServerWait() throws Exception {
+        final var script = new Script(bytes(35, 3, 32, 192, 37));
+        final var log = new SabrLog(null, true);
+        SabrBatch.armAudio(SabrBatch.AudioMode.C_RATE, false);
+        SabrBatch.selectAudio().bind(log);
+        SabrLog.activate(log);
+        log.speed(1f, 0);
+        final var source = source(script);
+        source.attachLog(log);
+        source.open(spec());
+        final var executor = Executors.newSingleThreadExecutor();
+        try {
+            final Future<?> pendingRead = executor.submit(() -> {
+                assertThrows(InterruptedIOException.class, () -> drain(source));
+            });
+            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (!log.snapshot().contains("SESSION_DELAY_MS 4800")
+                    && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            assertTrue(log.snapshot().contains("SESSION_DELAY_MS 4800"));
+            assertTrue(SabrBatch.export(false).contains("result=INCOMPLETE"));
+            SabrBatch.detach(SabrBatch.CloseReason.QUEUE_BLOCKED);
+            source.cancel();
+            pendingRead.get(1, TimeUnit.SECONDS);
+            assertEquals(1, script.requests.size());
+            final String result = SabrBatch.export(false);
+            assertTrue(result.contains("closedBy=QUEUE_BLOCKED"));
+            assertTrue(result.contains("result=CLOSED_BEFORE_CONTINUATION"));
+            assertTrue(result.contains("initialCalls=1 continuations=0 openingDelayMs=4800"));
+            assertTrue(result.contains("rateMatches=0 firstRateCall=0"));
+            assertTrue(SabrBatch.export(true).contains("result=CLOSED_BEFORE_CONTINUATION"));
+            assertArrayEquals(SabrWire.initialRequest(AUDIO, bytes(5), bytes(6)), script.body(0));
+        } finally {
+            source.cancel();
+            executor.shutdownNow();
+            SabrLog.reset();
+        }
+    }
+
+    @Test
     public void incompleteContinuationIsTerminalRatherThanAStartupFailure() throws IOException {
         final Script script = new Script(initial(1), bytes(35, 0));
         final var log = new SabrLog(null, true);

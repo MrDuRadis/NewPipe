@@ -273,6 +273,7 @@ jobs:
 
           expected = {
               "audioOnlyRefusalComesFromTheAudioLoader",
+              "audioOnlyPendingWithoutMediaHasItsOwnErrorMessage",
               "armedBackgroundTrialIgnoresRecoveryWithoutMutatingTheOriginalItem",
               "backgroundResolverActivatesOnlyTheArmedAudioTrial",
               "consecutiveAudioTrialsOpenAtZeroAndKeepTheSavedPosition",

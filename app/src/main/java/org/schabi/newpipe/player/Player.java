@@ -626,7 +626,7 @@ public final class Player implements PlaybackListener, Listener {
 
     private void initPlayback(@NonNull final PlayQueue queue,
                               final boolean playOnReady) {
-        destroyPlayer();
+        destroyPlayer(SabrBatch.CloseReason.PLAYER_REPLACED);
         initPlayer(playOnReady);
         final boolean playbackSkipSilence = getPrefs().getBoolean(getContext().getString(
                 R.string.playback_skip_silence_key), getPlaybackSkipSilence());
@@ -690,11 +690,11 @@ public final class Player implements PlaybackListener, Listener {
     //////////////////////////////////////////////////////////////////////////*/
     //region Destroy and recovery
 
-    private void destroyPlayer() {
+    private void destroyPlayer(final SabrBatch.CloseReason reason) {
         if (DEBUG) {
             Log.d(TAG, "destroyPlayer() called");
         }
-        SabrLog.activate(null);
+        SabrBatch.detach(reason);
         appliedExperiment = null;
         experimentSource = null;
         UIs.call(PlayerUi::destroyPlayer);
@@ -727,7 +727,7 @@ public final class Player implements PlaybackListener, Listener {
         setRecovery();
         stopActivityBinding();
 
-        destroyPlayer();
+        destroyPlayer(SabrBatch.CloseReason.PLAYER_RELEASED);
         unregisterBroadcastReceiver();
 
         databaseUpdateDisposable.clear();
@@ -1230,7 +1230,7 @@ public final class Player implements PlaybackListener, Listener {
 
         currentItem = null;
         currentMetadata = null;
-        SabrLog.activate(null);
+        SabrBatch.detach(SabrBatch.CloseReason.QUEUE_BLOCKED);
         syncExperiment(null);
         simpleExoPlayer.stop();
         isPrepared = false;

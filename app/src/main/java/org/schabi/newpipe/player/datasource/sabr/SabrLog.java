@@ -374,6 +374,9 @@ public final class SabrLog {
     private long firstNonzeroOpenMs = -1;
     private long firstRequestMs = -1;
     private int initialCalls;
+    private long openingDelayMs = -1;
+    private long openingDelayAtMs = -1;
+    private float measuredTrialSpeed = -1;
     private boolean resumedBeforePlaying;
     private boolean movedDuringTrial;
     private boolean audioAdvancedAtTarget;
@@ -592,8 +595,11 @@ public final class SabrLog {
     }
 
     public synchronized void speed(final float value, final long position) {
+        if (!finished()) {
+            measuredTrialSpeed = value;
+        }
         if (lastSpeed != value) {
-            if (firstPlayingMs >= 0 && firstSpeedChangeMs < 0) {
+            if (!finished() && firstPlayingMs >= 0 && firstSpeedChangeMs < 0) {
                 firstSpeedChangeMs = position;
             }
             lastSpeed = value;
@@ -636,6 +642,9 @@ public final class SabrLog {
         lastPosition = position;
         lastBuffer = bufferedMs;
         lastSpeed = speed;
+        if (!finished()) {
+            measuredTrialSpeed = speed;
+        }
         if (playing) {
             if (SabrBatch.isAudioProbe(plan) && position >= 90000
                     && lastPlayingPosition >= 87000 && position > lastPlayingPosition
@@ -669,6 +678,10 @@ public final class SabrLog {
             if (value > 0 && firstNonzeroOpenMs < 0) {
                 firstNonzeroOpenMs = value;
             }
+        }
+        if (audioOnly && audio && event == Event.SESSION_DELAY_MS && lastCall == 1) {
+            openingDelayMs = value;
+            openingDelayAtMs = elapsed();
         }
         add(label(audio) + event + " " + value
                 + (lastCall == 0 ? "" : " lastCall=" + lastCall));
@@ -880,15 +893,15 @@ public final class SabrLog {
     }
 
     public synchronized String snapshot() {
-        return render(true);
+        return render(true, null);
     }
 
     synchronized String summary() {
-        return render(false);
+        return render(false, null);
     }
 
     // The audio-only verdict never substitutes for the paired playback probe.
-    private String audioVerdict() {
+    private String audioVerdict(final boolean closed) {
         if (audioStats.protection == Protection.REQUIRED) {
             return "ATTESTATION_REQUIRED";
         }
@@ -918,6 +931,11 @@ public final class SabrLog {
         if (firstError != null || audioStats.protection == Protection.INVALID) {
             return "ERROR";
         }
+        if (closed && firstPlayingMs < 0 && audioStats.calls == 1 && initialCalls == 1
+                && audioStats.bytes == 0
+                && audioStats.lastOutcome == UmpTrackReader.Outcome.CONTROL_WAIT) {
+            return "CLOSED_BEFORE_CONTINUATION";
+        }
         if (lastPlayingPosition < 90000 || firstPlayingPosition < 0
                 || audioStats.lastMediaEndMs < 90000) {
             return "INCOMPLETE";
@@ -930,7 +948,8 @@ public final class SabrLog {
                 ? "AUDIO_CONFIRMED" : "PROTECTION_UNCONFIRMED";
     }
 
-    private String render(final boolean detailed) {
+    synchronized String render(final boolean detailed,
+                               @Nullable final SabrBatch.CloseReason close) {
         if (!enabled()) {
             return "";
         }
@@ -943,8 +962,12 @@ public final class SabrLog {
         result.append(" firstFrameMs=").append(firstFrameMs)
                 .append(" firstPlayingMs=").append(firstPlayingMs)
                 .append(" bufferingAfterPlaying=").append(bufferingAfterPlaying);
+        if (close != null) {
+            result.append(" closedBy=").append(close);
+        }
         if (audioMode != null) {
-            result.append("\naudioProbe targetMs=90000 result=").append(audioVerdict())
+            result.append("\naudioProbe targetMs=90000 result=")
+                    .append(audioVerdict(close != null))
                     .append(" startMs=").append(firstPlayingPosition)
                     .append(" moved=").append(movedDuringTrial)
                     .append(" outputAdvanced=").append(audioAdvancedAtTarget)
@@ -957,7 +980,7 @@ public final class SabrLog {
                     .append(" lateMediaEndMs=").append(lateMediaEndMs)
                     .append(" trial=").append(audioMode)
                     .append(" trialSpeed=").append(trialSpeed)
-                    .append(" measuredSpeed=").append(lastSpeed)
+                    .append(" measuredSpeed=").append(measuredTrialSpeed)
                     .append(" speedChangedAtMs=").append(firstSpeedChangeMs);
             if (initialProof != null) {
                 result.append(initialProof);
@@ -969,7 +992,9 @@ public final class SabrLog {
                     .append(" firstRequestMs=").append(firstRequestMs)
                     .append(" firstPosMs=").append(firstPosition)
                     .append(" initialCalls=").append(initialCalls)
-                    .append(" continuations=").append(audioStats.calls - initialCalls);
+                    .append(" continuations=").append(audioStats.calls - initialCalls)
+                    .append(" openingDelayMs=").append(openingDelayMs)
+                    .append(" openingDelayAtMs=").append(openingDelayAtMs);
         }
         videoStats.appendTo(result, false);
         audioStats.appendTo(result, true);

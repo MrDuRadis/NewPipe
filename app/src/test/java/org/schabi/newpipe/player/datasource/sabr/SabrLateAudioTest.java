@@ -91,6 +91,7 @@ public final class SabrLateAudioTest {
             final var error = assertThrows(SabrDataSource.ProtectionFailure.class,
                     () -> drain(loader));
             assertFalse(error.isAttestationRequired());
+            assertTrue(error.isPendingWithoutMedia());
             assertEquals(9, script.requests.size());
             assertTrue(log.summary().contains("lastPolicyDecision=LIMIT"));
             assertTrue(log.summary().contains("lastMediaEndMs=69892 lastMediaCall=7"));
@@ -237,10 +238,13 @@ public final class SabrLateAudioTest {
 
     // Match b78 positions, declared duration and cookie transitions. All payloads are synthetic.
     private static Script b78Trace() throws IOException {
+        return new Script(emptyCookieTrace(bytes(42, 15, 10, 1, 'v', 18, 2, 8, 42,
+                24, 196, 150, 133, 21, 32, 196, 34)));
+    }
+
+    private static byte[][] emptyCookieTrace(final byte[] metadata) throws IOException {
         final byte[] init = initial(8);
-        final byte[] metadata = bytes(42, 15, 10, 1, 'v', 18, 2, 8, 42,
-                24, 196, 150, 133, 21, 32, 196, 34);
-        return new Script(bytes(57, 11, 8, 5, 16, 4, 26, 1, 77, 32, 1, 40, 2,
+        return new byte[][]{bytes(57, 11, 8, 5, 16, 4, 26, 1, 77, 32, 1, 40, 2,
                         35, 4, 32, 1, 58, 0),
                 join(policy(50), metadata, Arrays.copyOfRange(init, 11, init.length),
                         timedSegment(1, 0, 9985), timedSegment(2, 9985, 9984)),
@@ -249,7 +253,7 @@ public final class SabrLateAudioTest {
                 join(policy(50), timedSegment(5, 39938, 9985)),
                 join(policy(50), timedSegment(6, 49923, 9984)),
                 join(policy(50), timedSegment(7, 59907, 9985)),
-                policy(51), policy(52), policy(53));
+                policy(51), policy(52), policy(53)};
     }
 
     private static void verifyState(final Script script, final long[] positions,
@@ -307,6 +311,64 @@ public final class SabrLateAudioTest {
                 loader.close();
                 SabrLog.reset();
             }
+        }
+    }
+
+    // Replay observed checkpoints with synthetic data and approximate intermediate B times.
+    @Test
+    public void b83TimingAndRateTrialsReachTheSamePendingBoundary() throws IOException {
+        final byte[][] replies = emptyCookieTrace(bytes(42, 15, 10, 1, 'v', 18, 2, 8, 42,
+                24, 167, 243, 249, 11, 32, 207, 19));
+        final long[][] clocks = {
+            {-1, 5000, 10000, 20000, 30000, 40000, 50000, 60261},
+            {-1, 5000, 15146, 35077, 55062, 75115, 94974, 115061},
+            {-1, 4886, 15146, 35077, 55062, 75009, 94974, 114949}
+        };
+        for (int trial = 0; trial < clocks.length; trial++) {
+            final var log = new SabrLog(null, true);
+            final var session = new SabrSession(AUDIO);
+            final boolean withRate = trial == 2;
+            final long[] positions = {0, 0, 4974, 14961, 24952, 34924, 44909,
+                trial == 1 ? 54896 : 54894};
+            for (int i = 0; i < positions.length; i++) {
+                final int call = log.request(true, i, 42, session.endMs(), session.lastSegment(),
+                        positions[i], i == 0 ? 0 : 15000, null, null);
+                final var timing = new SabrWire.Timing(clocks[trial][i],
+                        withRate && i > 0 ? 0.5f : -1f);
+                final byte[] body = SabrWire.request(AUDIO, bytes(5), bytes(6), session,
+                        positions[i], null, timing);
+                final var trace = new SabrCallTrace();
+                trace.inspectSession(SabrRequestAudit.inspect(session, body, timing),
+                        SabrFieldAudit.MATCH);
+                log.response(true, i, 200, 30, SabrLog.BodyType.UMP, -1, false, trace, call);
+                session.beginResponse(positions[i]);
+                final var reader = new UmpTrackReader(new ByteArrayInputStream(replies[i]),
+                        AUDIO, session, status -> log.protection(true, call, status));
+                final byte[] buffer = new byte[8];
+                // The first policy-only gap can be handled by the normal bounded wait.
+                // Stop this replay at that gap. Terminal behavior is covered by the loader tests.
+                int count;
+                int delivered = 0;
+                while ((count = reader.read(buffer, 0, buffer.length)) != -1) {
+                    assertTrue(count > 0);
+                    delivered += count;
+                }
+                if (session.receivedSegment()) {
+                    log.mediaEnd(true, call, session);
+                }
+                log.umpResponse(true, i, reader, null, call, delivered, 30);
+            }
+            final String result = log.summary();
+            assertTrue(result.contains("lastMediaEndMs=69892 lastMediaCall=7"));
+            assertTrue(result.contains("declaredLastSegment=2511 declaredEndMs=25065895"));
+            assertTrue(result.contains("firstPendingGap=(call=8 elapsedMs=" + clocks[trial][7]
+                    + " posMs=" + positions[7]
+                    + " fromSegment=7 advanced=false endMs=69892 ump=POLICY_WAIT"));
+            assertTrue(result.contains("firstAfter60=(call=" + (trial == 0 ? 8 : 6)
+                    + " elapsedMs=" + clocks[trial][trial == 0 ? 7 : 5]));
+            assertTrue(result.contains(withRate
+                    ? "rateMatches=7 firstRateCall=2 lastAbrRate=0.5"
+                    : "rateMatches=0 firstRateCall=0 lastAbrRate=-1.0"));
         }
     }
 

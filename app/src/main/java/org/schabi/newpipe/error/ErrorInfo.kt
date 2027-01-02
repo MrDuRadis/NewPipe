@@ -174,9 +174,14 @@ class ErrorInfo private constructor(
 
         fun throwableListToStringList(throwableList: List<Throwable>) = throwableList.map { it.stackTraceToString() }.toTypedArray()
 
-        private fun isSabrAttestationRequired(throwable: Throwable?): Boolean {
+        private fun sabrProtectionMessage(throwable: Throwable?): ErrorMessage? {
             val failure = SabrDataSource.ResponseFailure.find(throwable)
-            return failure is SabrDataSource.ProtectionFailure && failure.isAttestationRequired()
+            if (failure !is SabrDataSource.ProtectionFailure) return null
+            return when {
+                failure.isAttestationRequired() -> ErrorMessage(R.string.sabr_attestation_required)
+                failure.isPendingWithoutMedia() -> ErrorMessage(R.string.sabr_pending_without_media)
+                else -> null
+            }
         }
 
         fun getMessage(
@@ -184,10 +189,8 @@ class ErrorInfo private constructor(
             action: UserAction?,
             serviceId: Int?
         ): ErrorMessage {
+            sabrProtectionMessage(throwable)?.let { return it }
             return when {
-                isSabrAttestationRequired(throwable) ->
-                    ErrorMessage(R.string.sabr_attestation_required)
-
                 // player exceptions
                 // some may be IOException, so do these checks before isNetworkRelated!
                 throwable is ExoPlaybackException -> {
@@ -334,7 +337,7 @@ class ErrorInfo private constructor(
         }
 
         fun isRetryable(throwable: Throwable?): Boolean {
-            if (isSabrAttestationRequired(throwable)) return false
+            if (sabrProtectionMessage(throwable) != null) return false
             return when (throwable) {
                 // if we know the content is surely not available, retrying won't help
                 is ContentNotAvailableException -> !isContentSurelyNotAvailable(throwable)
