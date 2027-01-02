@@ -58,8 +58,9 @@ In paired playback the first video requirement stops new requests on the
 other loader. An audio ATTESTATION_BLOCKED event cannot tell us what the
 service would have returned during ordinary audio-only playback.
 
-1. With WEB SABR enabled, open SABR lab and choose **Test audio only
-   (90 s, late request)**. No recording toggle or Apply step is needed. The button
+1. With WEB SABR enabled, open SABR lab and choose **Audio B · elapsed
+   session time (90 s)**. **Audio A · b74 baseline (90 s)** is the control.
+   No recording toggle or Apply step is needed. The button
    only arms the next activated audio item. Tap the button again to cancel
    before starting. Normal recording preferences remain separate.
 2. From the list, use **Background** on one authorized VOD longer than two
@@ -77,6 +78,38 @@ reported pending protection. The ordinary one-wait limit stopped the
 loader and playback exhausted the buffer at 69.845 s. All nine request
 bodies passed local proof and write checks. The server never confirmed
 or explicitly required attestation on this trace.
+
+On b74a1, the late request was sent at 67.900 s with 1.992 s left in
+the selected range. Calls 8, 9 and 10 had the same control types and
+lengths, with pending protection and no media. The 1,185,174 delivered
+bytes and the final playback position of 69.845 s matched b73a1. This
+rules out the tested timing adjustment as a sufficient fix for that case.
+
+Trial B adds only the optional [ClientAbrState field 36](https://github.com/LuanRT/googlevideo/blob/407a418cf23d2a17fb82d32ca3b04a8bc0521bb0/protos/video_streaming/client_abr_state.proto)
+on continuations for the activated audio trial. It reports monotonic
+milliseconds since the opening request, including waits and pauses.
+Field 28 still reports the measured media position. The initial request
+stays identical to A because source activation can follow its dispatch.
+A seek, reset or detachment disables this option. Normal playback and
+paired playback keep the same request format. The existing proof, route,
+transport, retry limits and response handling are unchanged in both arms.
+
+For the b74a1 sequence, expect trial=B_ELAPSED, timedCalls=9,
+firstTimedCall=2 and lastAbrElapsedMs near 73343. A uses A_BASELINE
+and timedCalls=0. Compare firstTargetMs, lastTargetMs, pendingGaps,
+protectionState, pendingToConfirmedCall and lastMediaEndMs. Changes to
+readahead alone do not demonstrate acceptance. Use the same item from zero
+and check proofOrigin and the initial proof age when comparing trials.
+
+The request audit compares the serialized playback cookie and sent or
+withheld contexts against this loader's session state. cookieMatches and
+contextMatches count matching nonempty state only. The first request
+normally has neither. firstStateGapCall flags the first mismatch or failed
+inspection, including the elapsed field. Zero means no discrepancy observed.
+sameCookieAtGap and changedCookieAtGap compare consecutive opaque cookies
+at the policy gaps. Neither the cookie, the context bytes nor their hashes
+are logged. Local equality and completed writes cannot establish server
+acceptance. This observation does not add requests.
 
 Only the armed audio test can schedule one extra request after two clean,
 control-only pending responses. Each needs a single usable policy with

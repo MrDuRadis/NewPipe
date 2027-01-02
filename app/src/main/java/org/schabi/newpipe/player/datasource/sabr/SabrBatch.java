@@ -10,7 +10,8 @@ public final class SabrBatch {
     public static final int LIMIT = 20;
     private static final ArrayDeque<Trial> HISTORY = new ArrayDeque<>();
     static final Options AUDIO_PROBE = new Options(Speed.NORMAL, true, false, true);
-    private static boolean audioArmed;
+    static final Options AUDIO_CLOCK = new Options(Speed.NORMAL, true, false, true);
+    @Nullable private static Options pendingAudio;
     private static int evicted;
     @Nullable private static SabrLog attached;
     @Nullable private static SabrLog recording;
@@ -76,23 +77,32 @@ public final class SabrBatch {
     }
 
     public static synchronized boolean audioArmed() {
-        return audioArmed;
+        return pendingAudio != null;
     }
 
     // Only the next activated audio item consumes this flag. Do not start playback,
     // modify the current item, or count a resolver preload as a trial.
-    public static synchronized void armAudio(final boolean arm) {
-        audioArmed = arm;
+    public static void armAudio(final boolean arm) {
+        armAudio(arm, false);
+    }
+
+    public static synchronized void armAudio(final boolean arm, final boolean includeElapsed) {
+        final Options trial = includeElapsed ? AUDIO_CLOCK : AUDIO_PROBE;
+        pendingAudio = arm ? trial : null;
+    }
+
+    static boolean isAudioProbe(@Nullable final Options trial) {
+        return trial == AUDIO_PROBE || trial == AUDIO_CLOCK;
     }
 
     static synchronized void activate(@Nullable final SabrLog log) {
         if (attached != log) {
             finish();
             attached = log;
-            if (audioArmed && log != null && log.audioOnly() && log.enabled()
+            if (pendingAudio != null && log != null && log.audioOnly() && log.enabled()
                     && !log.finished()) {
-                audioArmed = false;
-                start(AUDIO_PROBE);
+                start(pendingAudio);
+                pendingAudio = null;
             } else {
                 start(options);
             }
@@ -136,7 +146,7 @@ public final class SabrBatch {
         }
         recording = null;
         options = null;
-        audioArmed = false;
+        pendingAudio = null;
         HISTORY.clear();
         evicted = 0;
     }

@@ -496,6 +496,14 @@ final class UmpTrackReader {
         return outcome;
     }
 
+    SabrSession.CookieChange cookieChange() {
+        return session == null ? SabrSession.CookieChange.NO_POLICY : session.cookieChange();
+    }
+
+    int targetMs() {
+        return session == null ? 0 : session.targetMs();
+    }
+
     SabrSession.PolicyDecision policyDecision() {
         return session == null ? SabrSession.PolicyDecision.NONE : session.policyDecision();
     }
@@ -511,6 +519,8 @@ final class UmpTrackReader {
                 + sample(headerSample, selectedHeaders + otherHeaders > LOG_HEADERS)
                 + " controls=" + sample(controlSample, controlParts > LOG_CONTROLS)
                 + " protection=" + protection + " protectionPending=" + protectionPending
+                + (cookieChange() == SabrSession.CookieChange.NO_POLICY
+                        ? "" : " cookieChange=" + cookieChange())
                 + (policyDecision() == SabrSession.PolicyDecision.NONE
                         ? "" : " policyDecision=" + policyDecision())
                 + (redirectRejection == null ? "" : " redirectReason=" + redirectRejection);

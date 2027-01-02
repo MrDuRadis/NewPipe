@@ -83,6 +83,8 @@ public final class SabrDataSource extends BaseDataSource {
     private final LongSupplier nowMs;
     @Nullable private final LongSupplier playhead;
     private long requestStartedNanos;
+    private long sessionStartedNanos;
+    private boolean soloAudio;
     @Nullable private final SabrRenewal renewal;
     private final SabrAttestationState attestation;
     private SabrDataSource active = this;
@@ -471,11 +473,18 @@ public final class SabrDataSource extends BaseDataSource {
         }
         final var peer = publication == null ? null : publication.peer(playerTimeMs);
         final SabrCallTrace trace = new SabrCallTrace();
+        // Keep rn=0 identical in both arms. Activation may follow the opening POST.
+        if (requestNumber == 0) {
+            sessionStartedNanos = System.nanoTime();
+        }
+        final long wallMs = requestNumber > 0 && soloAudio && log != null && log.audioClockActive()
+                ? elapsedMs(sessionStartedNanos) : -1;
         final byte[] body = SabrWire.request(track, active.config, active.token,
-                session, playerTimeMs, peer);
+                session, playerTimeMs, peer, wallMs);
         if (log != null && log.enabled()) {
             trace.inspect(SabrProofAudit.inspect(active.proofDiagnostics, active.token, body),
                     body.length);
+            trace.inspectSession(SabrRequestAudit.inspect(session, body, wallMs));
         }
         final Request request = new Request.Builder()
                 .tag(SabrCallTrace.class, trace)
@@ -746,9 +755,10 @@ public final class SabrDataSource extends BaseDataSource {
         }
         cancelled = new CountDownLatch(1);
         // The player can activate the lab after open. Check the live plan at the gap.
-        final boolean solo = track.audio && buffers == null && playhead != null
+        soloAudio = track.audio && buffers == null && playhead != null
                 && spec.position == 0 && log != null;
-        session = new SabrSession(track, spec.position, solo ? log::claimLateAudioWait : null);
+        session = new SabrSession(track, spec.position,
+                soloAudio ? log::claimLateAudioWait : null);
         publication = buffers == null ? null : buffers.open(track, spec.position);
         firstBytes = false;
         logCall = 0;

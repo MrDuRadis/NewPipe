@@ -331,6 +331,8 @@ public final class SabrExtractorAdapterTest {
         assertTrue(report.contains("firstPendingCall=2 firstConfirmedCall=0"));
         assertTrue(report.contains("proofMatches=3 verifiedWrites=3 firstProofGapCall=0"));
         assertTrue(report.contains("call=3 proofPath=MATCH bodyWrite=COMPLETE"));
+        assertTrue(report.contains("cookieMatches=2 contextMatches=2 firstStateGapCall=0"));
+        assertTrue(report.contains("timedCalls=0 firstTimedCall=0 lastAbrElapsedMs=-1"));
         assertTrue(!report.contains("-g==") && !report.contains("fixture-visitor"));
         assertTrue(report.lines().anyMatch(line -> line.contains("outcome=ATTESTATION_REQUIRED")
                 && line.contains("proofOrigin=FRESH") && line.contains("proofAgeMs=")

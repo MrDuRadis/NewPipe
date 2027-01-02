@@ -7,6 +7,7 @@ package org.schabi.newpipe.player.datasource.sabr;
 import com.google.protobuf.CodedInputStream;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.LongPredicate;
@@ -16,6 +17,10 @@ import java.util.function.LongPredicate;
  * Any failure aborts this instance. Never reuse its state for another open.
  */
 final class SabrSession {
+    enum CookieChange {
+        NO_POLICY, ABSENT, FIRST, CHANGED, SAME, CLEARED, MULTIPLE
+    }
+
     enum PolicyDecision {
         NONE, INVALID_POLICY, NO_PROGRESS, LOW_BUFFER, LIMIT,
         WAIT, CONTROL_ONLY_WAIT, LATE_AUDIO_WAIT
@@ -40,6 +45,7 @@ final class SabrSession {
     private int minReadaheadMs;
     private int maxIntervalMs;
     private byte[] cookie;
+    private CookieChange cookieChange = CookieChange.NO_POLICY;
     private int delayMs;
     private int controlWaits;
     private int controlWaitMs;
@@ -112,6 +118,7 @@ final class SabrSession {
         requestPositionMs = positionMs;
         resumeAtMs = -1;
         multiplePolicies = false;
+        cookieChange = CookieChange.NO_POLICY;
         delayMs = 0;
         targetMs = 0;
         minReadaheadMs = 0;
@@ -169,9 +176,25 @@ final class SabrSession {
             }
         }
         delayMs = Math.max(delayMs, backoff);
+        cookieChange = policySeen ? CookieChange.MULTIPLE : compareCookie(nextCookie);
         cookie = nextCookie;
         multiplePolicies |= policySeen;
         policySeen = true;
+    }
+
+    private CookieChange compareCookie(final byte[] next) {
+        if (next == null || next.length == 0) {
+            return cookie == null || cookie.length == 0
+                    ? CookieChange.ABSENT : CookieChange.CLEARED;
+        }
+        if (cookie == null || cookie.length == 0) {
+            return CookieChange.FIRST;
+        }
+        return Arrays.equals(cookie, next) ? CookieChange.SAME : CookieChange.CHANGED;
+    }
+
+    CookieChange cookieChange() {
+        return cookieChange;
     }
 
     boolean hasControlWait() {

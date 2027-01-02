@@ -155,6 +155,29 @@ public final class SabrBatchTest {
     }
 
     @Test
+    public void clockTrialIsOptInAndCannotLeakToPairedOrSubsequentPlayback() {
+        SabrBatch.armAudio(true, true);
+        final var paired = new SabrLog(null, false);
+        SabrLog.activate(paired);
+        assertFalse(paired.audioClockActive());
+        final var current = new SabrLog(null, true);
+        assertFalse(current.audioClockActive());
+        SabrLog.activate(current);
+        assertTrue(current.audioClockActive());
+        assertFalse(SabrBatch.audioArmed());
+        current.seek(10000, 20000);
+        assertFalse(current.audioClockActive());
+        final var next = new SabrLog(null, true);
+        SabrLog.activate(next);
+        assertFalse(next.audioClockActive());
+        assertTrue(SabrBatch.export(false).contains("trial=B_ELAPSED"));
+        SabrBatch.armAudio(true, true);
+        SabrBatch.armAudio(false);
+        SabrLog.activate(new SabrLog(null, true));
+        assertEquals(1, SabrBatch.size());
+    }
+
+    @Test
     public void audioProbeDoesNotPauseDirectOrDeclareASeekSuccessful() {
         SabrBatch.armAudio(true);
         final var direct = new SabrLog(null, true);

@@ -230,7 +230,7 @@ public final class SabrResolverTest {
             final var data = new PlayerDataSource(context, null);
             final var info = info("Ag==");
             final var player = new AudioPlaybackResolver(context, data);
-            SabrBatch.armAudio(true);
+            SabrBatch.armAudio(true, true);
             final var item = tag(player.resolve(info), info);
             assertTrue(SabrBatch.audioArmed());
             assertEquals(0, SabrBatch.size());
@@ -243,6 +243,7 @@ public final class SabrResolverTest {
             assertTrue(result.contains("mode=audio"));
             assertTrue(result.contains("selected=SABR"));
             assertTrue(result.contains("audioProbe targetMs=90000 result=INCOMPLETE"));
+            assertTrue(result.contains("trial=B_ELAPSED"));
             assertFalse(result.contains("Ag=="));
         } finally {
             SabrLog.reset();
@@ -261,6 +262,7 @@ public final class SabrResolverTest {
                 assertEquals(SabrBatch.Speed.values().length, speed.getCount());
                 assertNotNull(view.findViewById(R.id.sabr_collect));
                 assertNotNull(view.findViewById(R.id.sabr_audio_probe));
+                assertNotNull(view.findViewById(R.id.sabr_audio_elapsed));
             });
             SabrBatch.configure(new SabrBatch.Options(SabrBatch.Speed.NORMAL, true, true, false));
             final var data = new PlayerDataSource(context, null);

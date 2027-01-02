@@ -21,9 +21,13 @@ import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.sp
 import static org.schabi.newpipe.player.datasource.sabr.SabrTransportFixtures.timedSegment;
 import static org.schabi.newpipe.player.datasource.sabr.UmpTrackReaderTest.bytes;
 
+import com.google.protobuf.CodedInputStream;
+
 import org.junit.Test;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Arrays;
 
 public final class SabrLateAudioTest {
     private static byte[] policy(final int cookie) {
@@ -38,7 +42,8 @@ public final class SabrLateAudioTest {
     // The positions, range ends and control types match b73a1. The bytes are synthetic.
     // Replace the initial 4800 ms backoff by 1 ms. The playhead advances without sleeps.
     private static Script trace(final byte[] ninth, final byte[] tenth) throws IOException {
-        return new Script(bytes(35, 5, 32, 1, 58, 1, 55),
+        return new Script(bytes(57, 11, 8, 5, 16, 4, 26, 1, 77, 32, 1, 40, 2,
+                        35, 5, 32, 1, 58, 1, 55),
                 join(policy(50), initial(8), timedSegment(1, 0, 9985),
                         timedSegment(2, 9985, 9984)),
                 join(policy(51), timedSegment(3, 19969, 9985)),
@@ -59,6 +64,11 @@ public final class SabrLateAudioTest {
     private static SabrDataSource open(final Script script, final SabrLog log,
                                        final long lateSample) throws IOException {
         final long[] positions = {0, 0, 4971, 14977, 24941, 34929, 44913, 54896, 64918, lateSample};
+        return open(script, log, positions);
+    }
+
+    private static SabrDataSource open(final Script script, final SabrLog log,
+                                       final long[] positions) throws IOException {
         final var template = source(script);
         template.attachLog(log);
         final var loader = template.forPlayback(120000, null, new SabrAttestationState(),
@@ -152,6 +162,89 @@ public final class SabrLateAudioTest {
             assertEquals(9, script.requests.size());
             assertTrue(log.summary().contains("lateTargetMs=-1 lateCall=0"));
         }
+    }
+
+    // Strip only ClientAbrState.elapsed_wall_time_ms from this small fixture. Keep
+    // every other byte, including the complete stream context and selected range.
+    private static byte[] withoutClock(final byte[] body) throws IOException {
+        final var data = CodedInputStream.newInstance(body);
+        assertEquals(10, data.readTag());
+        final byte[] state = data.readByteArray();
+        final var fields = CodedInputStream.newInstance(state);
+        final var kept = new ByteArrayOutputStream();
+        int clocks = 0;
+        while (!fields.isAtEnd()) {
+            final int start = fields.getTotalBytesRead();
+            final int tag = fields.readTag();
+            assertTrue(fields.skipField(tag));
+            if (tag == (36 << 3)) {
+                clocks++;
+            } else {
+                kept.write(state, start, fields.getTotalBytesRead() - start);
+            }
+        }
+        assertEquals(1, clocks);
+        assertTrue(kept.size() < 128);
+        return join(bytes(10, kept.size()), kept.toByteArray(),
+                Arrays.copyOfRange(body, data.getTotalBytesRead(), body.length));
+    }
+
+    @Test
+    public void b74ClockChangesOnlyOneFieldAndLeavesTheThirdGapTerminal() throws IOException {
+        final Script baseline = trace(policy(57), policy(57));
+        final Script timed = trace(policy(57), policy(57));
+        final SabrLog a = playing();
+        final var b = new SabrLog(null, true);
+        final long[] b74 = {0, 0, 4971, 14979, 24942, 34926, 44912, 54917, 64893, 67900};
+        final var first = open(baseline, a, b74);
+        final var second = open(timed, b, b74);
+        // As on the phone, activate the trial after the loader opened.
+        b.configure(SabrBatch.AUDIO_CLOCK);
+        b.player(SabrLog.Event.PLAYING, 0, 3);
+        assertThrows(SabrDataSource.ProtectionFailure.class, () -> drain(first));
+        assertThrows(SabrDataSource.ProtectionFailure.class, () -> drain(second));
+        assertEquals(10, baseline.requests.size());
+        assertEquals(10, timed.requests.size());
+        assertArrayEquals(baseline.body(0), timed.body(0));
+        long last = 0;
+        for (int i = 1; i < timed.requests.size(); i++) {
+            final byte[] body = timed.body(i);
+            assertArrayEquals(baseline.body(i), withoutClock(body));
+            final long elapsed = numericField(messageField(body, 1), 36);
+            assertTrue(elapsed >= last);
+            last = elapsed;
+        }
+        assertTrue(last > 0);
+        b.configure(null);
+        assertTrue(a.summary().contains("trial=A_BASELINE"));
+        assertTrue(a.summary().contains("timedCalls=0 firstTimedCall=0 lastAbrElapsedMs=-1"));
+        assertTrue(b.summary().contains("trial=B_ELAPSED"));
+        assertTrue(b.summary().contains("timedCalls=9 firstTimedCall=2 lastAbrElapsedMs=" + last));
+        for (final var log : new SabrLog[]{a, b}) {
+            final String result = log.summary();
+            assertTrue(result.contains("result=PENDING_NO_MEDIA"));
+            assertTrue(result.contains("cookieMatches=9 contextMatches=9 firstStateGapCall=0"));
+            assertTrue(result.contains("firstTargetMs=15000 lastTargetMs=15000"));
+            assertTrue(result.contains("pendingGaps=3 sameCookieAtGap=1 changedCookieAtGap=2"));
+            assertTrue(result.contains("latePositionMs=67900"));
+            assertTrue(result.contains("policyAtMs=54917 requestMs=67900 aheadMs=1992"));
+            assertTrue(result.contains("lastMediaEndMs=69892 lastMediaCall=7"));
+        }
+    }
+
+    @Test
+    public void clockCannotCauseAnotherRequestAfterRefusal() throws IOException {
+        final var log = new SabrLog(null, true);
+        log.configure(SabrBatch.AUDIO_CLOCK);
+        log.player(SabrLog.Event.PLAYING, 0, 3);
+        final Script script = trace(refusal(), policy(57));
+        final var loader = open(script, log, 67900);
+        assertTrue(assertThrows(SabrDataSource.ProtectionFailure.class,
+                () -> drain(loader)).isAttestationRequired());
+        assertEquals(9, script.requests.size());
+        assertTrue(log.summary().contains("result=ATTESTATION_REQUIRED"));
+        assertTrue(log.summary().contains("timedCalls=8 firstTimedCall=2"));
+        assertTrue(log.summary().contains("lateTargetMs=-1 lateCall=0"));
     }
 
     @Test

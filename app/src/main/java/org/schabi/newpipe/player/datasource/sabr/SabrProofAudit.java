@@ -72,18 +72,18 @@ public final class SabrProofAudit {
     }
 
     @Nullable
-    private static byte[] single(final byte[] message, final int field) throws IOException {
+    static byte[] single(final byte[] message, final int field) throws IOException {
         final var input = CodedInputStream.newInstance(message);
         byte[] value = null;
         while (!input.isAtEnd()) {
             final int tag = input.readTag();
             if ((tag >>> 3) == field) {
                 if ((tag & 7) != 2 || value != null) {
-                    return null;
+                    throw new IOException("Ambiguous SABR field");
                 }
                 value = input.readByteArray();
-            } else if (!input.skipField(tag)) {
-                return null;
+            } else {
+                SabrWire.skip(input, tag);
             }
         }
         return value;

@@ -54,6 +54,51 @@ public final class SabrProofAuditTest {
     }
 
     @Test
+    public void distinguishesMissingStaleAndUnsentStateWithoutKeepingValues() throws IOException {
+        final var session = new SabrSession(AUDIO);
+        final byte[] initial = SabrWire.initialRequest(AUDIO, bytes(5), bytes(6));
+        final var first = SabrRequestAudit.inspect(session, initial, -1);
+        assertTrue(first.consistent());
+        assertEquals(SabrRequestAudit.Path.ABSENT, first.cookie());
+        assertEquals(SabrRequestAudit.Path.ABSENT, first.contexts());
+        session.policy(bytes(58, 2, 77, 78));
+        session.contextUpdate(bytes(8, 5, 16, 4, 26, 2, 65, 66, 32, 1, 40, 1));
+        session.contextUpdate(bytes(8, 6, 16, 1, 26, 1, 67, 32, 0, 40, 1));
+        final byte[] body = SabrWire.request(AUDIO, bytes(5), bytes(6),
+                session, 67900, null, 73343);
+        final var observed = SabrRequestAudit.inspect(session, body, 73343);
+        assertTrue(observed.consistent());
+        assertEquals(SabrRequestAudit.Path.MATCH, observed.contexts());
+        assertEquals(SabrRequestAudit.Path.MATCH, observed.cookie());
+        assertEquals(73343, observed.elapsedMs());
+        assertFalse(observed.details().contains("65"));
+        assertFalse(observed.details().contains("77"));
+        assertFalse(SabrRequestAudit.inspect(session, initial, -1).consistent());
+        assertFalse(SabrRequestAudit.inspect(session, body, 67900).consistent());
+        session.policy(bytes(58, 1, 79));
+        assertEquals(SabrRequestAudit.Path.MISMATCH,
+                SabrRequestAudit.inspect(session, body, 73343).cookie());
+        session.contextUpdate(bytes(8, 5, 16, 4, 26, 2, 66, 65, 32, 1, 40, 1));
+        assertEquals(SabrRequestAudit.Path.MISMATCH,
+                SabrRequestAudit.inspect(session, body, 73343).contexts());
+        session.resetPolicy();
+        assertTrue(SabrRequestAudit.inspect(session, initial, -1).consistent());
+    }
+
+    @Test
+    public void duplicateAndMalformedStateFieldsAreNeverReportedAsMatches() {
+        final var session = new SabrSession(AUDIO);
+        for (final byte[] body : new byte[][]{
+                bytes(10, 0, 154, 1, 4, 26, 0, 26, 0),
+                bytes(10, 6, 160, 2, 0, 160, 2, 1, 154, 1, 0),
+                bytes(10, 0, 154, 1, 3, 42, 1, 8),
+                bytes(10, 0, 154, 1, 2, 48, 5),
+                bytes(10, 0, 154, 1, 0, 154, 1, 0)}) {
+            assertFalse(SabrRequestAudit.inspect(session, body, -1).consistent());
+        }
+    }
+
+    @Test
     public void requiresTheWriteCallbackAndTheExactRequestLength() {
         final var trace = new SabrCallTrace();
         trace.inspect(SabrProofAudit.Path.MATCH, 13);

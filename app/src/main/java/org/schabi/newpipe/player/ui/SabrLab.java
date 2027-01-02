@@ -70,15 +70,19 @@ public final class SabrLab {
         final TextView audio = view.findViewById(R.id.sabr_audio_probe);
         final boolean armed = SabrBatch.audioArmed();
         audio.setText(armed ? R.string.sabr_audio_cancel : R.string.sabr_audio_probe);
-        audio.setOnClickListener(v -> {
+        final View elapsed = view.findViewById(R.id.sabr_audio_elapsed);
+        elapsed.setVisibility(armed ? View.GONE : View.VISIBLE);
+        final View.OnClickListener arm = v -> {
             if (SabrPlayback.isEnabled(activity)) {
-                SabrBatch.armAudio(!armed);
+                SabrBatch.armAudio(!armed, v == elapsed);
                 if (!armed) {
                     Toast.makeText(activity, R.string.sabr_audio_armed, Toast.LENGTH_LONG).show();
                 }
             }
             dialog.dismiss();
-        });
+        };
+        audio.setOnClickListener(arm);
+        elapsed.setOnClickListener(arm);
         final View marker = view.findViewById(R.id.sabr_mark);
         if (player == null || plan == null) {
             marker.setVisibility(View.GONE);
